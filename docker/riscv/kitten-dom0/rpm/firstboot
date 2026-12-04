@@ -18,12 +18,18 @@ xe pif-scan host-uuid="$host"
 # sshd through xapi, which records the state and re-applies it at every
 # start (sync_ssh_status): enabling the unit alone would not stick
 xe host-enable-ssh uuid="$host"
-# The XCP-ng way: a static PIF made management, so networkd builds breth0
-# and moves 10.0.2.15 (QEMU user networking, no DHCP client in dom0) onto
-# it; the hostfwd XO comes in through follows the address
-[ -n "$(xe pif-list device=eth0 management=true --minimal)" ] && exit 0
-pif=$(xe pif-list device=eth0 --minimal)
+# The XCP-ng way: a PIF made management, so networkd builds the bridge and
+# moves the address onto it. eth0 if there is one (QEMU, stock naming),
+# else the first physical PIF (end1 on the K3).
+[ -n "$(xe pif-list management=true --minimal)" ] && exit 0
+pif=$(xe pif-list device=eth0 physical=true --minimal)
+[ -n "$pif" ] || pif=$(xe pif-list physical=true --minimal | cut -d, -f1)
 [ -n "$pif" ] || exit 0
-xe pif-reconfigure-ip uuid="$pif" mode=static IP=10.0.2.15 \
-    netmask=255.255.255.0 gateway=10.0.2.2 DNS=10.0.2.3 &&
-    xe host-management-reconfigure pif-uuid="$pif"
+# QEMU virt: static 10.0.2.15 (user networking; dom0 takes no lease, and
+# the hostfwd XO comes in through follows the address). Hardware: DHCP.
+if tr -d "\\0" </proc/device-tree/compatible 2>/dev/null | grep -q riscv-virtio; then
+    xe pif-reconfigure-ip uuid="$pif" mode=static IP=10.0.2.15 \
+        netmask=255.255.255.0 gateway=10.0.2.2 DNS=10.0.2.3
+else
+    xe pif-reconfigure-ip uuid="$pif" mode=dhcp
+fi && xe host-management-reconfigure pif-uuid="$pif"
