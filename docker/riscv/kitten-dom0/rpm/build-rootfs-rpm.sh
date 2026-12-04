@@ -43,12 +43,14 @@ rm -rf "$R"
 # As in build-rootfs.sh, plus what the toolstack's units and scripts use
 # and check for at start-up (zstd for xenopsd, ethtool for xcp-networkd;
 # sshd for xapi, which configures the SSH service at start-up and dies
-# when systemctl cannot)
+# when systemctl cannot; chrony because a board without an RTC dom0 can
+# reach boots with the build-time clock, and rpm then rejects every
+# signature made after it)
 "${DNF[@]}" install systemd systemd-udev bash python3 dnf iproute util-linux \
   kmod procps-ng coreutils findutils gawk sed grep tar gzip wget openssl \
   stunnel pam passwd shadow-utils hostname less vim-minimal e2fsprogs libnl3 \
   ncurses iputils json-c zstd ethtool openssh-server \
-  openssh-clients
+  openssh-clients chrony
 shopt -s nullglob
 extra=("$IN"/*.riscv64.rpm)
 if [ ${#extra[@]} -gt 0 ]; then
@@ -114,9 +116,13 @@ printf 'XENCONSOLED_TRACE=guest\nXENCONSOLED_LOG_DIR=/var/log/xen/console\n' \
   >>"$R/etc/sysconfig/xencommons"
 for u in proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service \
   xcpng-riscv-host.service xcpng-riscv-firstboot.service dom0term.service \
-  v6d.service gencert.service wsproxy.socket toolstack.target; do
+  v6d.service gencert.service wsproxy.socket toolstack.target chronyd.service; do
   chroot "$R" systemctl enable "$u"
 done
+# chrony-wait holds time-sync.target until NTP answers, xapi starts after
+# that target, and xapi is what brings the management interface up: the
+# wait cannot succeed and always runs to its 120 s timeout
+chroot "$R" systemctl mask chrony-wait.service
 chroot "$R" systemctl set-default multi-user.target
 ldconfig -r "$R"
 
