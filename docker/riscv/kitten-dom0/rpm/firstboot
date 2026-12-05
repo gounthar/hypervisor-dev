@@ -38,20 +38,46 @@ mgmt_if() {
     done
     echo "$v"
 }
-pif=
+# Address the PIF (QEMU virt: static 10.0.2.15, user networking gives no
+# lease and XO's hostfwd follows that address; hardware: DHCP) and make it
+# the management interface.
+make_mgmt() {
+    if tr -d "\\0" 2>/dev/null </proc/device-tree/compatible | grep -q riscv-virtio; then
+        xe pif-reconfigure-ip uuid="$1" mode=static IP=10.0.2.15 \
+            netmask=255.255.255.0 gateway=10.0.2.2 DNS=10.0.2.3
+    else
+        xe pif-reconfigure-ip uuid="$1" mode=dhcp
+    fi && xe host-management-reconfigure pif-uuid="$1"
+}
+# A named port that cannot get an address (no cable, no DHCP answer) must
+# not leave the host without management: say why, undo its IP mode, and
+# fall back to the default below, skipping that port.
+skip=
 dev=$(mgmt_if)
 if [ -n "$dev" ]; then
     pif=$(xe pif-list device="$dev" physical=true --minimal)
-    [ -n "$pif" ] || echo "MGMT_IF $dev: no physical PIF, using the default" >&2
+    if [ -z "$pif" ]; then
+        echo "MGMT_IF $dev: no physical PIF, using the default" >&2
+    elif [ "$(cat "/sys/class/net/$dev/carrier" 2>/dev/null)" = 0 ]; then
+        echo "MGMT_IF $dev: no carrier, using the default" >&2
+        skip=$pif
+    elif make_mgmt "$pif"; then
+        echo "MGMT_IF $dev: management interface"
+        exit 0
+    else
+        echo "MGMT_IF $dev: could not set it up, using the default" >&2
+        xe pif-reconfigure-ip uuid="$pif" mode=none
+        skip=$pif
+    fi
 fi
-[ -n "$pif" ] || pif=$(xe pif-list device=eth0 physical=true --minimal)
-[ -n "$pif" ] || pif=$(xe pif-list physical=true --minimal | cut -d, -f1)
+# Default: eth0 if there is one (QEMU, stock naming), else the first
+# physical PIF (end1 on the K3), never the port that just failed.
+pif=$(xe pif-list device=eth0 physical=true --minimal)
+[ "$pif" != "$skip" ] || pif=
+if [ -z "$pif" ]; then
+    for p in $(xe pif-list physical=true --minimal | tr , ' '); do
+        [ "$p" != "$skip" ] && { pif=$p; break; }
+    done
+fi
 [ -n "$pif" ] || exit 0
-# QEMU virt: static 10.0.2.15 (user networking; dom0 takes no lease, and
-# the hostfwd XO comes in through follows the address). Hardware: DHCP.
-if tr -d "\\0" </proc/device-tree/compatible 2>/dev/null | grep -q riscv-virtio; then
-    xe pif-reconfigure-ip uuid="$pif" mode=static IP=10.0.2.15 \
-        netmask=255.255.255.0 gateway=10.0.2.2 DNS=10.0.2.3
-else
-    xe pif-reconfigure-ip uuid="$pif" mode=dhcp
-fi && xe host-management-reconfigure pif-uuid="$pif"
+make_mgmt "$pif"
