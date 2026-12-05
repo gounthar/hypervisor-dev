@@ -33,4 +33,7 @@ if ! ip link show xenapi >/dev/null 2>&1; then
     ip link add xenapi type bridge && ip link set xenapi up
 fi
 mkdir -p /dev/shm/metrics
+# The console hint of an image built without SSH_PUBKEY, gone once root
+# has a key
+[ -s /root/.ssh/authorized_keys ] && rm -f /etc/issue.d/xcpng-ssh-key.issue
 exit 0

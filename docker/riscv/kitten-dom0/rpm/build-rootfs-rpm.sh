@@ -13,6 +13,11 @@
 #   docker run --rm --platform linux/riscv64 -v <kitten-dom0>:/kd:ro \
 #     -v <in>:/in:ro -v <out>:/out quay.io/almalinuxorg/almalinux:10-kitten \
 #     /kd/rpm/build-rootfs-rpm.sh
+# SSH_PUBKEY=<file under /in> installs that public key (one or more
+# lines) as root's authorized_keys. Without it the image has no key, and
+# the serial console says how to add one: Kitten's sshd refuses root
+# passwords (PermitRootLogin prohibit-password), so ssh is closed until
+# then.
 set -euo pipefail
 
 IN=${IN:-/in}
@@ -25,6 +30,7 @@ IMG=$OUT/${IMG_NAME:-kitten-dom0-rpm.img}
 # disk is 8 GiB, so 3 GiB was only ever enough for the dom0 itself
 SIZE=${IMG_SIZE:-12G}
 PAYLOAD=$IN/dom0-payload.tar.gz
+SSH_PUBKEY=${SSH_PUBKEY:-}
 log() { echo "== $*"; }
 
 for f in "$PAYLOAD" "$IN"/rpms/xapi-core-*.rpm; do
@@ -36,7 +42,16 @@ done
 DNF=(dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False --setopt=tsflags=nodocs)
 
 log "tools for the build"
-dnf -y -q install binutils e2fsprogs shadow-utils cpio >/dev/null
+dnf -y -q install binutils e2fsprogs shadow-utils cpio openssh >/dev/null
+# Checked now, not after the hours of the build: a missing file, or a
+# private key passed by mistake (it would end up readable in the image)
+if [ -n "$SSH_PUBKEY" ]; then
+  if grep -q 'PRIVATE KEY' "$SSH_PUBKEY" 2>/dev/null ||
+    ! ssh-keygen -l -f "$SSH_PUBKEY"; then
+    echo "Error: SSH_PUBKEY $SSH_PUBKEY is not an OpenSSH public key file" >&2
+    exit 1
+  fi
+fi
 
 log "Kitten base"
 rm -rf "$R"
@@ -166,6 +181,28 @@ echo "checked $(wc -l <"$OUT/rpm-dom0-sonames.txt") sonames"
 if [ ${#missing[@]} -gt 0 ]; then
   echo "NOT RESOLVED: ${missing[*]}"
   exit 3
+fi
+
+# root's SSH key, before the overlay so a site authorized_keys there still
+# wins. No SELinux policy is installed in this root, so no labels to set.
+if [ -n "$SSH_PUBKEY" ]; then
+  log "root SSH key"
+  install -d -m 700 -o 0 -g 0 "$R/root/.ssh"
+  install -m 600 -o 0 -g 0 "$SSH_PUBKEY" "$R/root/.ssh/authorized_keys"
+else
+  # agetty shows /etc/issue.d above the console login prompt; host-setup
+  # deletes the file once root has a key. Short lines: the serial
+  # console drops characters on long ones.
+  install -d -m 755 "$R/etc/issue.d"
+  cat >"$R/etc/issue.d/xcpng-ssh-key.issue" <<'ISSUE'
+No SSH key in this image: ssh as root is closed.
+Log in here as root, then add your public key:
+  mkdir -m 700 -p /root/.ssh
+  vi /root/.ssh/authorized_keys
+  chmod 600 /root/.ssh/authorized_keys
+Or rebuild with SSH_PUBKEY=<key.pub>.
+
+ISSUE
 fi
 
 if [ -d "$IN/overlay" ]; then
