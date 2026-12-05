@@ -61,13 +61,24 @@ rm -rf "$R"
 # when systemctl cannot; chrony because a board without an RTC dom0 can
 # reach boots with the build-time clock, and rpm then rejects every
 # signature made after it; linux-firmware for NICs off the SoC, such as
-# the Intel E810's DDP package, without which ice runs in safe mode; and
-# tcpdump to debug a bridge)
+# the Intel E810's DDP package, without which ice runs in safe mode;
+# tcpdump to debug a bridge; and iptables, which xapi runs through
+# nbd-firewall-config.sh on every network change: plain iptables
+# commands, so the nft backend serves, the one Kitten ships)
 "${DNF[@]}" install systemd systemd-udev bash python3 dnf iproute util-linux \
   kmod procps-ng coreutils findutils gawk sed grep tar gzip wget openssl \
   stunnel pam passwd shadow-utils hostname less vim-minimal e2fsprogs libnl3 \
   ncurses iputils json-c zstd ethtool openssh-server \
-  openssh-clients chrony linux-firmware tcpdump
+  openssh-clients chrony linux-firmware tcpdump iptables-nft
+# /usr/sbin/iptables is an alternatives link made by iptables-nft's
+# scriptlet: check that it points at the nft binary. Not by running
+# iptables -V: that opens an nf_tables socket, which qemu-user (and a
+# kernel without nf_tables) refuses with "Protocol not supported".
+if [ "$(readlink "$R/etc/alternatives/iptables")" != /usr/sbin/iptables-nft ] ||
+  [ ! -x "$R/usr/sbin/iptables-nft" ]; then
+  echo "Error: no iptables alternative in the root" >&2
+  exit 1
+fi
 shopt -s nullglob
 extra=("$IN"/*.riscv64.rpm)
 if [ ${#extra[@]} -gt 0 ]; then
