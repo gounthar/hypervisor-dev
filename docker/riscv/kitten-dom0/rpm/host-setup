@@ -13,8 +13,11 @@ if [ -z "${INSTALLATION_UUID:-}" ] || [ -z "${CONTROL_DOMAIN_UUID:-}" ]; then
     exit 1
 fi
 # ponytail: QEMU user networking always hands out 10.0.2.15, so no DHCP
-# client; use one once dom0 runs on other networks
-if [ -e /sys/class/net/eth0 ]; then
+# client; use one once dom0 runs on other networks. Only on QEMU virt: a
+# board's NIC can be eth0 too (the K3's, by its .link), and DHCP is
+# firstboot's job there.
+if [ -e /sys/class/net/eth0 ] &&
+    tr -d "\\0" 2>/dev/null </proc/device-tree/compatible | grep -q riscv-virtio; then
     ip link set eth0 up
     ip addr add 10.0.2.15/24 dev eth0 2>/dev/null
     ip route add default via 10.0.2.2 2>/dev/null
@@ -27,7 +30,7 @@ fi
 [ -e /etc/resolv.conf ] || : > /etc/resolv.conf
 # The host-internal network bridge, made here so it exists before xapi
 # asks xcp-networkd for it on VIF plug (Bridge.create skips a bridge that
-# exists). eth0's address moves onto breth0 once firstboot makes PIF eth0
+# exists). eth0's address moves onto xenbr0 once firstboot makes PIF eth0
 # the management interface; networkd restores that at later boots.
 if ! ip link show xenapi >/dev/null 2>&1; then
     ip link add xenapi type bridge && ip link set xenapi up
