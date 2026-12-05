@@ -21,6 +21,10 @@ if [ -e /sys/class/net/eth0 ]; then
     # and its resolver, for dnf
     [ -s /etc/resolv.conf ] || echo 'nameserver 10.0.2.3' > /etc/resolv.conf
 fi
+# xcp-networkd rewrites /etc/resolv.conf on every networking change and
+# fails with Sys_error when the file is missing, which it is on hardware
+# (the eth0 branch above only runs on QEMU)
+[ -e /etc/resolv.conf ] || : > /etc/resolv.conf
 # The host-internal network bridge, made here so it exists before xapi
 # asks xcp-networkd for it on VIF plug (Bridge.create skips a bridge that
 # exists). eth0's address moves onto breth0 once firstboot makes PIF eth0
