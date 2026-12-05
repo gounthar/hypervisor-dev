@@ -207,6 +207,20 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 3
 fi
 
+# Keep a later dnf update on dom0 from replacing what the toolstack RPMs
+# were built against or ship themselves (yajl is ours; json-c, lzo and
+# OCaml come from Kitten), or installing a Kitten kernel dom0 never boots.
+# Written only now: dnf reads the installroot's dnf.conf first, and an
+# exclude also hides command-line RPMs, so earlier it would have stopped
+# this build installing json-c and our own yajl. Before the overlay, so a
+# site dnf.conf still wins.
+log "dnf exclusions"
+grep -q '^\[main\]' "$R/etc/dnf/dnf.conf" || {
+  echo "Error: no [main] section in $R/etc/dnf/dnf.conf" >&2
+  exit 1
+}
+sed -i '/^\[main\]/a excludepkgs=ocaml* json-c yajl lzo kernel-core' "$R/etc/dnf/dnf.conf"
+
 # root's SSH key, before the overlay so a site authorized_keys there still
 # wins. No SELinux policy is installed in this root, so no labels to set.
 if [ -n "$SSH_PUBKEY" ]; then
