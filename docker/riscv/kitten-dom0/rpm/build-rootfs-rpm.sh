@@ -118,6 +118,15 @@ install -D -m 644 "$RD/conf/network.conf" "$R/etc/xensource/network.conf"
 # has no conf.d)
 install -D -m 755 "$RD/brctl" "$R/usr/libexec/xcpng-riscv/brctl"
 echo "brctl=/usr/libexec/xcpng-riscv/brctl" >>"$R/etc/xcp-networkd.conf"
+# The K3's onboard NIC is eth0, as on an XCP-ng host (udev applies the
+# .link before anything configures the port). With interface-rename-data
+# present, xcp-networkd takes the device order from the eth<N> names, as
+# after XCP-ng's own interface-rename, so eth0's bridge is xenbr0, not
+# breth0. Without it networkd sorts with biosdevname, which riscv64 does
+# not have: the sort fails at every start, and every bridge is br<dev>.
+install -D -m 644 "$RD/conf/10-xcpng-k3-eth0.link" \
+  "$R/etc/systemd/network/10-xcpng-k3-eth0.link"
+install -d -m 755 "$R/etc/sysconfig/network-scripts/interface-rename-data"
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"

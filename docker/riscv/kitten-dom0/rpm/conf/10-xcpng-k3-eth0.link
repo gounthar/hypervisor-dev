@@ -1,0 +1,15 @@
+# The SpacemiT K3's onboard Ethernet (the SoC GMAC at cac82000, end1 by
+# the predictable-name scheme) is eth0, the name an XCP-ng host gives its
+# first NIC: XVA exports from x86 pools name their network after it.
+# Matched by its platform path, which does not move with probe order;
+# other boards keep their names unless an OVERLAY adds a .link like this
+# one (Path= from: udevadm info /sys/class/net/<nic> | grep ID_PATH=).
+# The first matching .link wins, so this repeats what 99-default.link
+# sets besides the name; end1 stays reachable as an altname.
+[Match]
+Path=platform-cac82000.ethernet
+
+[Link]
+Name=eth0
+AlternativeNamesPolicy=database onboard slot path mac
+MACAddressPolicy=none
