@@ -19,10 +19,32 @@ xe pif-scan host-uuid="$host"
 # start (sync_ssh_status): enabling the unit alone would not stick
 xe host-enable-ssh uuid="$host"
 # The XCP-ng way: a PIF made management, so networkd builds the bridge and
-# moves the address onto it. eth0 if there is one (QEMU, stock naming),
-# else the first physical PIF (end1 on the K3).
+# moves the address onto it. MGMT_IF if set, else eth0 if there is one
+# (QEMU, stock naming), else the first physical PIF (end1 on the K3).
 [ -n "$(xe pif-list management=true --minimal)" ] && exit 0
-pif=$(xe pif-list device=eth0 physical=true --minimal)
+# MGMT_IF names the management NIC, as a device name (enP3p1s0f0np0) or a
+# PCI address (0003:01:00.0): xcpng.mgmt_if= on the kernel command line,
+# else the first line of /etc/xcpng-riscv/mgmt-if (an OVERLAY file).
+# Machines with several NICs need it: xapi's PIF order is not stable.
+mgmt_if() {
+    local v
+    v=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^xcpng\.mgmt_if=//p' | tail -n 1)
+    [ -n "$v" ] || v=$(sed -n '1{s/[[:space:]]//g;p;}' /etc/xcpng-riscv/mgmt-if 2>/dev/null)
+    [ -n "$v" ] || return 0
+    local n
+    for n in "/sys/bus/pci/devices/$v/net"/*; do
+        [ -e "$n" ] && v=${n##*/}
+        break
+    done
+    echo "$v"
+}
+pif=
+dev=$(mgmt_if)
+if [ -n "$dev" ]; then
+    pif=$(xe pif-list device="$dev" physical=true --minimal)
+    [ -n "$pif" ] || echo "MGMT_IF $dev: no physical PIF, using the default" >&2
+fi
+[ -n "$pif" ] || pif=$(xe pif-list device=eth0 physical=true --minimal)
 [ -n "$pif" ] || pif=$(xe pif-list physical=true --minimal | cut -d, -f1)
 [ -n "$pif" ] || exit 0
 # QEMU virt: static 10.0.2.15 (user networking; dom0 takes no lease, and
