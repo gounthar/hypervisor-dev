@@ -45,12 +45,14 @@ rm -rf "$R"
 # sshd for xapi, which configures the SSH service at start-up and dies
 # when systemctl cannot; chrony because a board without an RTC dom0 can
 # reach boots with the build-time clock, and rpm then rejects every
-# signature made after it)
+# signature made after it; linux-firmware for NICs off the SoC, such as
+# the Intel E810's DDP package, without which ice runs in safe mode; and
+# tcpdump to debug a bridge)
 "${DNF[@]}" install systemd systemd-udev bash python3 dnf iproute util-linux \
   kmod procps-ng coreutils findutils gawk sed grep tar gzip wget openssl \
   stunnel pam passwd shadow-utils hostname less vim-minimal e2fsprogs libnl3 \
   ncurses iputils json-c zstd ethtool openssh-server \
-  openssh-clients chrony
+  openssh-clients chrony linux-firmware tcpdump
 shopt -s nullglob
 extra=("$IN"/*.riscv64.rpm)
 if [ ${#extra[@]} -gt 0 ]; then
