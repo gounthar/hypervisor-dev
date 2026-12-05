@@ -1,0 +1,9 @@
+# Scatter-gather off on the SpacemiT K3's onboard GMACs, the NICs a VIF
+# bridges to on that board. RISC-V Linux has no SWIOTLB_XEN, so a NIC
+# without an IOMMU would DMA a guest's TX fragments, which netback
+# grant-maps into dom0, from the wrong address, and the LAN gets corrupt
+# frames. With sg off the stack copies each packet into one linear
+# buffer before the driver sees it. Matched by driver, not by name: the
+# .link renames the port. Remove once the dom0 kernel bounces foreign
+# pages before DMA.
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="dwmac-spacemit-ethqos", RUN+="/usr/sbin/ethtool -K $name sg off"
