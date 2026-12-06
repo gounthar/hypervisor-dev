@@ -145,6 +145,7 @@ install -D -m 644 "$RD/conf/99-xen-nic-no-sg.rules" \
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
+install -D -m 755 "$RD/k3-fan" "$R/usr/libexec/xcpng-riscv/k3-fan"
 install -D -m 755 "$KD/dom0term.sh" "$R/usr/libexec/xcpng-riscv/dom0term.sh"
 echo xcp-ng-riscv64 >"$R/etc/hostname"
 printf '/dev/vda / ext4 defaults 0 1\n' >"$R/etc/fstab"
@@ -157,7 +158,8 @@ printf 'XENCONSOLED_TRACE=guest\nXENCONSOLED_LOG_DIR=/var/log/xen/console\n' \
   >>"$R/etc/sysconfig/xencommons"
 for u in proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service \
   xcpng-riscv-host.service xcpng-riscv-firstboot.service dom0term.service \
-  v6d.service gencert.service wsproxy.socket toolstack.target chronyd.service; do
+  v6d.service gencert.service wsproxy.socket toolstack.target chronyd.service \
+  xcpng-k3-fan.service; do
   chroot "$R" systemctl enable "$u"
 done
 # chrony-wait holds time-sync.target until NTP answers, xapi starts after
