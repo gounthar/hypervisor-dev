@@ -20,7 +20,8 @@ xe pif-scan host-uuid="$host"
 xe host-enable-ssh uuid="$host"
 # The XCP-ng way: a PIF made management, so networkd builds the bridge and
 # moves the address onto it. MGMT_IF if set, else eth0 if there is one
-# (QEMU, stock naming), else the first physical PIF (end1 on the K3).
+# (QEMU, and the K3's onboard NIC by its .link), else the first physical
+# PIF.
 [ -n "$(xe pif-list management=true --minimal)" ] && exit 0
 # MGMT_IF names the management NIC, as a device name (enP3p1s0f0np0) or a
 # PCI address (0003:01:00.0): xcpng.mgmt_if= on the kernel command line,
@@ -70,8 +71,8 @@ if [ -n "$dev" ]; then
         skip=$pif
     fi
 fi
-# Default: eth0 if there is one (QEMU, stock naming), else the first
-# physical PIF (end1 on the K3), never the port that just failed.
+# Default: eth0 if there is one (QEMU, the K3), else the first physical
+# PIF, never the port that just failed.
 pif=$(xe pif-list device=eth0 physical=true --minimal)
 [ "$pif" != "$skip" ] || pif=
 if [ -z "$pif" ]; then

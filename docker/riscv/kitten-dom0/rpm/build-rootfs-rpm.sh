@@ -13,6 +13,11 @@
 #   docker run --rm --platform linux/riscv64 -v <kitten-dom0>:/kd:ro \
 #     -v <in>:/in:ro -v <out>:/out quay.io/almalinuxorg/almalinux:10-kitten \
 #     /kd/rpm/build-rootfs-rpm.sh
+# SSH_PUBKEY=<file under /in> installs that public key (one or more
+# lines) as root's authorized_keys. Without it the image has no key, and
+# the serial console says how to add one: Kitten's sshd refuses root
+# passwords (PermitRootLogin prohibit-password), so ssh is closed until
+# then.
 set -euo pipefail
 
 IN=${IN:-/in}
@@ -25,6 +30,7 @@ IMG=$OUT/${IMG_NAME:-kitten-dom0-rpm.img}
 # disk is 8 GiB, so 3 GiB was only ever enough for the dom0 itself
 SIZE=${IMG_SIZE:-12G}
 PAYLOAD=$IN/dom0-payload.tar.gz
+SSH_PUBKEY=${SSH_PUBKEY:-}
 log() { echo "== $*"; }
 
 for f in "$PAYLOAD" "$IN"/rpms/xapi-core-*.rpm; do
@@ -36,7 +42,16 @@ done
 DNF=(dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False --setopt=tsflags=nodocs)
 
 log "tools for the build"
-dnf -y -q install binutils e2fsprogs shadow-utils cpio >/dev/null
+dnf -y -q install binutils e2fsprogs shadow-utils cpio openssh >/dev/null
+# Checked now, not after the hours of the build: a missing file, or a
+# private key passed by mistake (it would end up readable in the image)
+if [ -n "$SSH_PUBKEY" ]; then
+  if grep -q 'PRIVATE KEY' "$SSH_PUBKEY" 2>/dev/null ||
+    ! ssh-keygen -l -f "$SSH_PUBKEY"; then
+    echo "Error: SSH_PUBKEY $SSH_PUBKEY is not an OpenSSH public key file" >&2
+    exit 1
+  fi
+fi
 
 log "Kitten base"
 rm -rf "$R"
@@ -46,13 +61,24 @@ rm -rf "$R"
 # when systemctl cannot; chrony because a board without an RTC dom0 can
 # reach boots with the build-time clock, and rpm then rejects every
 # signature made after it; linux-firmware for NICs off the SoC, such as
-# the Intel E810's DDP package, without which ice runs in safe mode; and
-# tcpdump to debug a bridge)
+# the Intel E810's DDP package, without which ice runs in safe mode;
+# tcpdump to debug a bridge; and iptables, which xapi runs through
+# nbd-firewall-config.sh on every network change: plain iptables
+# commands, so the nft backend serves, the one Kitten ships)
 "${DNF[@]}" install systemd systemd-udev bash python3 dnf iproute util-linux \
   kmod procps-ng coreutils findutils gawk sed grep tar gzip wget openssl \
   stunnel pam passwd shadow-utils hostname less vim-minimal e2fsprogs libnl3 \
   ncurses iputils json-c zstd ethtool openssh-server \
-  openssh-clients chrony linux-firmware tcpdump
+  openssh-clients chrony linux-firmware tcpdump iptables-nft
+# /usr/sbin/iptables is an alternatives link made by iptables-nft's
+# scriptlet: check that it points at the nft binary. Not by running
+# iptables -V: that opens an nf_tables socket, which qemu-user (and a
+# kernel without nf_tables) refuses with "Protocol not supported".
+if [ "$(readlink "$R/etc/alternatives/iptables")" != /usr/sbin/iptables-nft ] ||
+  [ ! -x "$R/usr/sbin/iptables-nft" ]; then
+  echo "Error: no iptables alternative in the root" >&2
+  exit 1
+fi
 shopt -s nullglob
 extra=("$IN"/*.riscv64.rpm)
 if [ ${#extra[@]} -gt 0 ]; then
@@ -103,6 +129,15 @@ install -D -m 644 "$RD/conf/network.conf" "$R/etc/xensource/network.conf"
 # has no conf.d)
 install -D -m 755 "$RD/brctl" "$R/usr/libexec/xcpng-riscv/brctl"
 echo "brctl=/usr/libexec/xcpng-riscv/brctl" >>"$R/etc/xcp-networkd.conf"
+# The K3's onboard NIC is eth0, as on an XCP-ng host (udev applies the
+# .link before anything configures the port). With interface-rename-data
+# present, xcp-networkd takes the device order from the eth<N> names, as
+# after XCP-ng's own interface-rename, so eth0's bridge is xenbr0, not
+# breth0. Without it networkd sorts with biosdevname, which riscv64 does
+# not have: the sort fails at every start, and every bridge is br<dev>.
+install -D -m 644 "$RD/conf/10-xcpng-k3-eth0.link" \
+  "$R/etc/systemd/network/10-xcpng-k3-eth0.link"
+install -d -m 755 "$R/etc/sysconfig/network-scripts/interface-rename-data"
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
@@ -166,6 +201,28 @@ echo "checked $(wc -l <"$OUT/rpm-dom0-sonames.txt") sonames"
 if [ ${#missing[@]} -gt 0 ]; then
   echo "NOT RESOLVED: ${missing[*]}"
   exit 3
+fi
+
+# root's SSH key, before the overlay so a site authorized_keys there still
+# wins. No SELinux policy is installed in this root, so no labels to set.
+if [ -n "$SSH_PUBKEY" ]; then
+  log "root SSH key"
+  install -d -m 700 -o 0 -g 0 "$R/root/.ssh"
+  install -m 600 -o 0 -g 0 "$SSH_PUBKEY" "$R/root/.ssh/authorized_keys"
+else
+  # agetty shows /etc/issue.d above the console login prompt; host-setup
+  # deletes the file once root has a key. Short lines: the serial
+  # console drops characters on long ones.
+  install -d -m 755 "$R/etc/issue.d"
+  cat >"$R/etc/issue.d/xcpng-ssh-key.issue" <<'ISSUE'
+No SSH key in this image: ssh as root is closed.
+Log in here as root, then add your public key:
+  mkdir -m 700 -p /root/.ssh
+  vi /root/.ssh/authorized_keys
+  chmod 600 /root/.ssh/authorized_keys
+Or rebuild with SSH_PUBKEY=<key.pub>.
+
+ISSUE
 fi
 
 if [ -d "$IN/overlay" ]; then
