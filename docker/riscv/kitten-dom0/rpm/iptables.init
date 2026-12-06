@@ -1,0 +1,16 @@
+#!/bin/sh
+# xapi's firewall-port plugin saves the rules it changes with the
+# iptables-services init script. Kitten 10 has no iptables-services, so
+# without this the save fails with 127 and xapi's start-up with it. Only
+# "save" is called; it writes what iptables.init itself would write.
+case "$1" in
+save)
+    umask 077
+    /usr/sbin/iptables-save >/etc/sysconfig/iptables.tmp &&
+        mv -f /etc/sysconfig/iptables.tmp /etc/sysconfig/iptables
+    ;;
+*)
+    echo "usage: $0 save (the only operation this shim provides)" >&2
+    exit 2
+    ;;
+esac
