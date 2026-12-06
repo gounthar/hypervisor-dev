@@ -1,0 +1,16 @@
+[Unit]
+# The K3's fan controller cools from its own lookup table, so a hung or
+# crashed dom0 does not leave the fan at its idle speed. Only where the
+# controller exists, which is the SpacemiT K3.
+Description=SpacemiT K3 fan under the controller's own control
+ConditionPathExists=/sys/bus/i2c/devices/6-004c
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/xcpng-riscv/k3-fan start
+ExecStop=/usr/libexec/xcpng-riscv/k3-fan stop
+
+[Install]
+WantedBy=multi-user.target

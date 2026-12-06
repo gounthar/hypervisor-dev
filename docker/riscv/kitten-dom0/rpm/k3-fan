@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+# Hand the SpacemiT K3's fan to its controller, so it keeps cooling when
+# dom0 hangs or crashes.
+#
+# The fan controller is a CTF2301 at 0x4c on I2C bus 6. Its Linux driver
+# sets register 0x4a bit 5 (PWPGM) at probe, which puts the PWM under host
+# control, and the thermal framework then drives it from cluster0. If dom0
+# stops, the fan stays wherever it was last set, at idle a few hundred
+# rpm. With PWPGM clear the chip picks the PWM itself from its own
+# temperature, through the 12-entry lookup table at 0x50-0x67, with the
+# hysteresis in 0x4f. It needs nothing from the host after that.
+#
+# Measured on a K3 (12-06): the chip steps up and down through the table
+# by itself, with about 4 C of hysteresis between the two. The temperature
+# it compares sits about 8 C below the driver's local reading, close to
+# the SoC cluster temperature, so the table below is in SoC degrees. Once
+# PWPGM is clear the chip ignores the driver's writes to the PWM register,
+# so the thermal framework can stay as it is.
+#
+#   k3-fan start   program the table, clear PWPGM, read both back
+#   k3-fan stop    give the PWM back to the host (PWPGM set)
+import ctypes, fcntl, os, sys, time
+
+BUS, ADDR = "/dev/i2c-6", 0x4C
+PWM_CFG, HYST, LUT = 0x4A, 0x4F, 0x50
+PWPGM = 0x20
+# (temperature C, PWM); the PWM range is 0..46 with the driver's
+# frequency code 0x17 in 0x4d. Below the first entry the chip runs the fan
+# at full speed, so the table starts at 0.
+TABLE = [(0, 10), (30, 12), (35, 16), (40, 21), (45, 26), (50, 32),
+         (55, 38), (60, 46), (127, 46), (127, 46), (127, 46), (127, 46)]
+HYSTERESIS = 4
+
+I2C_SLAVE_FORCE, I2C_SMBUS = 0x0706, 0x0720
+
+
+class Data(ctypes.Union):
+    _fields_ = [("byte", ctypes.c_uint8), ("block", ctypes.c_uint8 * 34)]
+
+
+class Args(ctypes.Structure):
+    _fields_ = [("read_write", ctypes.c_uint8), ("command", ctypes.c_uint8),
+                ("size", ctypes.c_uint32), ("data", ctypes.POINTER(Data))]
+
+
+def smbus(fd, write, reg, val=0):
+    d = Data()
+    d.byte = val
+    fcntl.ioctl(fd, I2C_SMBUS, Args(0 if write else 1, reg, 2, ctypes.pointer(d)))
+    return d.byte
+
+
+def driver_probed():
+    # The driver's probe writes PWPGM: wait for it, or it would undo ours
+    for _ in range(60):
+        for h in os.listdir("/sys/class/hwmon"):
+            try:
+                if open(f"/sys/class/hwmon/{h}/name").read().strip() == "ctf2301":
+                    return True
+            except OSError:
+                pass
+        time.sleep(1)
+    return False
+
+
+def main(cmd):
+    if not driver_probed():
+        sys.exit("k3-fan: no ctf2301 hwmon device after 60 s")
+    # The driver holds the address: force, as i2cset -f does
+    fd = os.open(BUS, os.O_RDWR)
+    fcntl.ioctl(fd, I2C_SLAVE_FORCE, ADDR)
+    cfg = smbus(fd, False, PWM_CFG)
+    if cmd == "stop":
+        smbus(fd, True, PWM_CFG, cfg | PWPGM)
+        print("k3-fan: PWM back under host control, 0x4a=%02x" % smbus(fd, False, PWM_CFG))
+        return
+    for i, (t, p) in enumerate(TABLE):
+        smbus(fd, True, LUT + 2 * i, t)
+        smbus(fd, True, LUT + 2 * i + 1, p)
+    smbus(fd, True, HYST, HYSTERESIS)
+    got = [(smbus(fd, False, LUT + 2 * i), smbus(fd, False, LUT + 2 * i + 1)) for i in range(12)]
+    if got != TABLE or smbus(fd, False, HYST) != HYSTERESIS:
+        smbus(fd, True, PWM_CFG, cfg | PWPGM)
+        sys.exit("k3-fan: table read back as %s, left the fan under host control" % got)
+    smbus(fd, True, PWM_CFG, cfg & ~PWPGM)
+    cfg = smbus(fd, False, PWM_CFG)
+    if cfg & PWPGM:
+        sys.exit("k3-fan: PWPGM still set (0x4a=%02x)" % cfg)
+    print("k3-fan: chip controls the fan, 0x4a=%02x, table %s" % (cfg, TABLE[:8]))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in ("start", "stop"):
+        sys.exit("usage: k3-fan start|stop")
+    main(sys.argv[1])
