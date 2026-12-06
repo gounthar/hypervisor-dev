@@ -138,6 +138,10 @@ echo "brctl=/usr/libexec/xcpng-riscv/brctl" >>"$R/etc/xcp-networkd.conf"
 install -D -m 644 "$RD/conf/10-xcpng-k3-eth0.link" \
   "$R/etc/systemd/network/10-xcpng-k3-eth0.link"
 install -d -m 755 "$R/etc/sysconfig/network-scripts/interface-rename-data"
+# Scatter-gather off on the K3's GMACs: guest TX through them is corrupt
+# without it (no SWIOTLB_XEN on RISC-V; the rule says why)
+install -D -m 644 "$RD/conf/99-xen-nic-no-sg.rules" \
+  "$R/etc/udev/rules.d/99-xen-nic-no-sg.rules"
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
@@ -202,6 +206,20 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "NOT RESOLVED: ${missing[*]}"
   exit 3
 fi
+
+# Keep a later dnf update on dom0 from replacing what the toolstack RPMs
+# were built against or ship themselves (yajl is ours; json-c, lzo and
+# OCaml come from Kitten), or installing a Kitten kernel dom0 never boots.
+# Written only now: dnf reads the installroot's dnf.conf first, and an
+# exclude also hides command-line RPMs, so earlier it would have stopped
+# this build installing json-c and our own yajl. Before the overlay, so a
+# site dnf.conf still wins.
+log "dnf exclusions"
+grep -q '^\[main\]' "$R/etc/dnf/dnf.conf" || {
+  echo "Error: no [main] section in $R/etc/dnf/dnf.conf" >&2
+  exit 1
+}
+sed -i '/^\[main\]/a excludepkgs=ocaml* json-c yajl lzo kernel-core' "$R/etc/dnf/dnf.conf"
 
 # root's SSH key, before the overlay so a site authorized_keys there still
 # wins. No SELinux policy is installed in this root, so no labels to set.
