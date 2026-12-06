@@ -145,6 +145,10 @@ install -D -m 644 "$RD/conf/99-xen-nic-no-sg.rules" \
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
+# xapi's firewall-port plugin saves rules with iptables-services' init
+# script, which Kitten 10 does not ship: without it the save exits 127
+# and xapi fails its first start of every boot
+install -D -m 755 "$RD/iptables.init" "$R/usr/libexec/iptables/iptables.init"
 install -D -m 755 "$KD/dom0term.sh" "$R/usr/libexec/xcpng-riscv/dom0term.sh"
 echo xcp-ng-riscv64 >"$R/etc/hostname"
 printf '/dev/vda / ext4 defaults 0 1\n' >"$R/etc/fstab"
