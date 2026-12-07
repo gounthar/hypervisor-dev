@@ -163,7 +163,7 @@ printf 'XENCONSOLED_TRACE=guest\nXENCONSOLED_LOG_DIR=/var/log/xen/console\n' \
 for u in proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service \
   xcpng-riscv-host.service xcpng-riscv-firstboot.service dom0term.service \
   v6d.service gencert.service wsproxy.socket toolstack.target chronyd.service \
-  xcpng-k3-fan.service; do
+  xcpng-k3-fan.service clock-stamp.timer; do
   chroot "$R" systemctl enable "$u"
 done
 # chrony-wait holds time-sync.target until NTP answers, xapi starts after
