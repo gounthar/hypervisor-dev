@@ -1,0 +1,9 @@
+[Unit]
+Description=Stamp the time hourly for the next boot's clock floor
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target
