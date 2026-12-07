@@ -1,0 +1,13 @@
+# The K3's RTC reads 2000-01-01 after a power cut, so dom0 boots on
+# systemd's built-in epoch until chrony answers, and offline it stays
+# there (rpm then rejects signatures made after that date). systemd
+# moves the clock forward at boot to the mtime of timesyncd's clock file
+# when that is later; Kitten has no timesyncd, so stamp the file here.
+[Unit]
+Description=Stamp the time for the next boot's clock floor
+After=time-sync.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mkdir -p /var/lib/systemd/timesync
+ExecStart=/usr/bin/touch /var/lib/systemd/timesync/clock
