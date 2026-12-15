@@ -122,6 +122,9 @@ roothash=$(tar -xzOf "$PAYLOAD" ./etc/shadow | awk -F: '$1 == "root" { print $2 
 
 log "RISC-V configuration"
 install -D -m 644 "$RD/conf/xapi-riscv.conf" "$R/etc/xapi.conf.d/riscv.conf"
+# The Tools SR (type iso) only plugs once its directory exists; no package
+# creates it, and no riscv64 guest tools ISO goes in it yet.
+install -d -m 755 "$R/opt/xensource/packages/iso"
 install -D -m 644 "$RD/conf/xenopsd-riscv.conf" "$R/etc/xenopsd.conf.d/riscv.conf"
 # Linux bridges, not Open vSwitch (not built for riscv64)
 install -D -m 644 "$RD/conf/network.conf" "$R/etc/xensource/network.conf"
