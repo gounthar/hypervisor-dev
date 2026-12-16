@@ -10,7 +10,9 @@ After=systemd-modules-load.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/xcpng-riscv/k3-fan start
-ExecStop=/usr/libexec/xcpng-riscv/k3-fan stop
+# No ExecStop: systemd would run it at every shutdown, and a shutdown that
+# hangs after it leaves the fan at its last speed. "k3-fan stop" by hand
+# gives the PWM back to the host.
 
 [Install]
 WantedBy=multi-user.target
