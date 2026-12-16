@@ -210,7 +210,12 @@ while read -r so; do
     missing+=("$so")
   fi
 done < <({
-  for r in "${toolstack[@]}"; do rpm -qlp "$r"; done
+  # Regular files only: a package may own a directory it shares with
+  # others (xcp-ng-config owns /usr/lib/systemd), and the find below would
+  # scan everybody's files in it. The extras are directories on purpose.
+  for r in "${toolstack[@]}"; do
+    rpm -qp --qf '[%{FILEMODES:perms} %{FILENAMES}\n]' "$r"
+  done | sed -n 's/^-[^ ]* //p'
   printf '%s\n' "${extras[@]#.}"
 } | sort -u | while read -r f; do
   # Not every file is ELF: readelf fails on those, and under pipefail
