@@ -18,6 +18,9 @@
 # the serial console says how to add one: Kitten's sshd refuses root
 # passwords (PermitRootLogin prohibit-password), so ssh is closed until
 # then.
+# ROOT_PW_HASH=<file under /in> sets root's password from the crypt hash
+# on that file's first line (openssl passwd -6, or mkpasswd). Without it
+# root keeps the password of the dom0 payload, whose default is public.
 set -euo pipefail
 
 IN=${IN:-/in}
@@ -31,6 +34,7 @@ IMG=$OUT/${IMG_NAME:-kitten-dom0-rpm.img}
 SIZE=${IMG_SIZE:-12G}
 PAYLOAD=$IN/dom0-payload.tar.gz
 SSH_PUBKEY=${SSH_PUBKEY:-}
+ROOT_PW_HASH=${ROOT_PW_HASH:-}
 log() { echo "== $*"; }
 
 for f in "$PAYLOAD" "$IN"/rpms/xapi-core-*.rpm; do
@@ -51,6 +55,14 @@ if [ -n "$SSH_PUBKEY" ]; then
     echo "Error: SSH_PUBKEY $SSH_PUBKEY is not an OpenSSH public key file" >&2
     exit 1
   fi
+fi
+# A plain password passed by mistake would land in /etc/shadow as it is:
+# no login would match it, and the image would carry it in clear. Only a
+# SHA-512 or yescrypt crypt string is accepted.
+if [ -n "$ROOT_PW_HASH" ] &&
+  ! head -n 1 "$ROOT_PW_HASH" 2>/dev/null | grep -qE '^\$(6|y)\$[./A-Za-z0-9$=]+$'; then
+  echo "Error: ROOT_PW_HASH $ROOT_PW_HASH does not start with a \$6\$ or \$y\$ crypt hash" >&2
+  exit 1
 fi
 
 log "Kitten base"
@@ -117,7 +129,13 @@ tar -xzOf "$PAYLOAD" ./etc/passwd | while IFS=: read -r name _ uid gid _ home sh
   chroot "$R" groupadd -g "$gid" "$name" 2>/dev/null || true
   chroot "$R" useradd -u "$uid" -g "$gid" -d "$home" -s "$shell" -M "$name"
 done
-roothash=$(tar -xzOf "$PAYLOAD" ./etc/shadow | awk -F: '$1 == "root" { print $2 }')
+if [ -n "$ROOT_PW_HASH" ]; then
+  roothash=$(head -n 1 "$ROOT_PW_HASH")
+  echo "root password from ROOT_PW_HASH"
+else
+  roothash=$(tar -xzOf "$PAYLOAD" ./etc/shadow | awk -F: '$1 == "root" { print $2 }')
+  echo "root password from the payload (public default unless it was changed)"
+fi
 [ -n "$roothash" ] && chroot "$R" usermod -p "$roothash" root
 
 log "RISC-V configuration"
