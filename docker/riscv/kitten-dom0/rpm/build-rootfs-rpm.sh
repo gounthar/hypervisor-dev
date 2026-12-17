@@ -43,7 +43,11 @@ for f in "$PAYLOAD" "$IN"/rpms/xapi-core-*.rpm; do
     exit 1
   }
 done
-DNF=(dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False --setopt=tsflags=nodocs)
+# xcp-ng-base is the repo file xcp-ng-config puts in the root. dnf reads it
+# from there once the toolstack is in, but looks for its key in this
+# container and fails. The image takes its XCP-ng packages from /in only.
+DNF=(dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False
+  --setopt=tsflags=nodocs --disablerepo=xcp-ng-base)
 
 log "tools for the build"
 dnf -y -q install binutils e2fsprogs shadow-utils cpio openssh >/dev/null
@@ -113,6 +117,28 @@ dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False \
   --setopt=tsflags=nodocs,noscripts install "${toolstack[@]}"
 echo "installed ${#toolstack[@]} toolstack RPMs"
 
+# XCP-ng's firewall rules: a trigger of xcp-ng-release-config patches them
+# into the stock /etc/sysconfig/iptables when the iptables service package
+# is installed, and the line above runs no trigger. Install that package
+# again with scriptlets on, so that the trigger writes the rules; it loads
+# nothing here, since systemd does not run in this root. The package's own
+# scriptlet applies XCP-ng's preset (enable iptables.service) only on a
+# first install, so do that here.
+# Without this xapi saves its one port 80 rule as the whole rule set, and
+# dom0 accepts everything. Older rounds do not pull the package in.
+if rpm --root "$R" -q iptables-nft-services >/dev/null 2>&1; then
+  log "firewall rules"
+  "${DNF[@]}" reinstall iptables-nft-services
+  chroot "$R" systemctl preset iptables.service
+  if ! grep -q '^-A RH-Firewall-1-INPUT -j REJECT' "$R/etc/sysconfig/iptables" ||
+    [ ! -L "$R/etc/systemd/system/multi-user.target.wants/iptables.service" ]; then
+    echo "Error: the XCP-ng firewall rules are not in the image" >&2
+    exit 1
+  fi
+else
+  echo "Warning: no iptables-nft-services in this round: dom0 will accept every connection" >&2
+fi
+
 log "RISC-V extras from the payload"
 extras=(
   ./usr/lib/xenopsd/vif-riscv ./usr/lib/xenopsd/block-riscv
@@ -167,10 +193,12 @@ install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
 install -D -m 755 "$RD/k3-fan" "$R/usr/libexec/xcpng-riscv/k3-fan"
-# xapi's firewall-port plugin saves rules with iptables-services' init
-# script, which Kitten 10 does not ship: without it the save exits 127
-# and xapi fails its first start of every boot
-install -D -m 755 "$RD/iptables.init" "$R/usr/libexec/iptables/iptables.init"
+# xapi's firewall-port plugin saves rules with the init script of
+# iptables-nft-services: without it the save exits 127 and xapi fails its
+# first start of every boot. Rounds that do not pull that package in get
+# a stand-in that only saves.
+[ -e "$R/usr/libexec/iptables/iptables.init" ] ||
+  install -D -m 755 "$RD/iptables.init" "$R/usr/libexec/iptables/iptables.init"
 install -D -m 755 "$KD/dom0term.sh" "$R/usr/libexec/xcpng-riscv/dom0term.sh"
 echo xcp-ng-riscv64 >"$R/etc/hostname"
 printf '/dev/vda / ext4 defaults 0 1\n' >"$R/etc/fstab"
