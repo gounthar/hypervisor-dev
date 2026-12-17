@@ -37,6 +37,9 @@ BRAND_CONSOLE|Xen Orchestra
 BRAND_CONSOLE_URL|https://xcp-ng.org
 EOF
 fi
+# The x86 installer also writes this file, and xsconsole stops with a KeyError
+# when it is missing.
+[ -e /etc/sysconfig/network ] || echo 'NETWORKING=yes' >/etc/sysconfig/network
 # ponytail: QEMU user networking always hands out 10.0.2.15, so no DHCP
 # client; use one once dom0 runs on other networks. Only on QEMU virt: a
 # board's NIC can be eth0 too (the K3's, by its .link), and DHCP is
