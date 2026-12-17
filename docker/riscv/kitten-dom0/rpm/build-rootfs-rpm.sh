@@ -14,10 +14,10 @@
 #     -v <in>:/in:ro -v <out>:/out quay.io/almalinuxorg/almalinux:10-kitten \
 #     /kd/rpm/build-rootfs-rpm.sh
 # SSH_PUBKEY=<file under /in> installs that public key (one or more
-# lines) as root's authorized_keys. Without it the image has no key, and
-# the serial console says how to add one: Kitten's sshd refuses root
-# passwords (PermitRootLogin prohibit-password), so ssh is closed until
-# then.
+# lines) as root's authorized_keys. Without it the image has no key.
+# Kitten's sshd refuses root passwords, so ssh is then closed and the
+# serial console says how to add a key, unless the toolstack RPMs hold
+# xcp-ng-config: it sets PermitRootLogin yes, as XCP-ng does on x86.
 # ROOT_PW_HASH=<file under /in> sets root's password from the crypt hash
 # on that file's first line (openssl passwd -6, or mkpasswd). Without it
 # root keeps the password of the dom0 payload, whose default is public.
@@ -260,7 +260,8 @@ if [ -n "$SSH_PUBKEY" ]; then
   log "root SSH key"
   install -d -m 700 -o 0 -g 0 "$R/root/.ssh"
   install -m 600 -o 0 -g 0 "$SSH_PUBKEY" "$R/root/.ssh/authorized_keys"
-else
+elif ! grep -qsiE '^[[:space:]]*PermitRootLogin[[:space:]]+yes' \
+  "$R"/etc/ssh/sshd_config.d/*.conf; then
   # agetty shows /etc/issue.d above the console login prompt; host-setup
   # deletes the file once root has a key. Short lines: the serial
   # console drops characters on long ones.
