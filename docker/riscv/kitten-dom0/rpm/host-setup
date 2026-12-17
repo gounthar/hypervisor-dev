@@ -12,6 +12,31 @@ if [ -z "${INSTALLATION_UUID:-}" ] || [ -z "${CONTROL_DOMAIN_UUID:-}" ]; then
     echo "host-setup: no usable /etc/xensource-inventory" >&2
     exit 1
 fi
+# The version and branding keys the XCP-ng installer writes on x86. xsconsole
+# does not start without them, and xapi reports no product version to XO.
+# Versions come from what xcp-ng-release provides; its %post keeps them up to
+# date from then on. A key that is already there is left alone.
+if ! grep -q '^PRODUCT_VERSION=' /etc/xensource-inventory &&
+    provides=$(rpm -q --provides xcp-ng-release 2>/dev/null); then
+    prov() { printf '%s\n' "$provides" | sed -n "s/^$1 = //p" | head -n 1; }
+    while IFS='|' read -r key value; do
+        [ -n "$value" ] && ! grep -q "^$key=" /etc/xensource-inventory &&
+            printf "%s='%s'\n" "$key" "$value" >>/etc/xensource-inventory
+    done <<EOF
+PRODUCT_VERSION|$(prov product-version)
+PRODUCT_VERSION_TEXT|$(prov product-version-text)
+PRODUCT_VERSION_TEXT_SHORT|$(prov product-version-text-short)
+PLATFORM_VERSION|$(prov platform-version)
+PLATFORM_NAME|XCP
+PRODUCT_NAME|xenenterprise
+PRODUCT_BRAND|XCP-ng
+COMPANY_PRODUCT_BRAND|XCP-ng
+COMPANY_NAME|Vates, XenServer, and others
+COMPANY_NAME_SHORT|Vates, XenServer, and others
+BRAND_CONSOLE|Xen Orchestra
+BRAND_CONSOLE_URL|https://xcp-ng.org
+EOF
+fi
 # ponytail: QEMU user networking always hands out 10.0.2.15, so no DHCP
 # client; use one once dom0 runs on other networks. Only on QEMU virt: a
 # board's NIC can be eth0 too (the K3's, by its .link), and DHCP is
