@@ -133,6 +133,8 @@ if rpm --root "$R" -q iptables-nft-services >/dev/null 2>&1; then
     echo "Error: the XCP-ng firewall rules are not in the image" >&2
     exit 1
   fi
+else
+  echo "Warning: no iptables-nft-services in this round: dom0 will accept every connection" >&2
 fi
 
 log "RISC-V extras from the payload"
