@@ -16,8 +16,8 @@ fi
 # does not start without them, and xapi reports no product version to XO.
 # Versions come from what xcp-ng-release provides; its %post keeps them up to
 # date from then on. A key that is already there is left alone.
-if ! grep -q '^PRODUCT_VERSION=' /etc/xensource-inventory &&
-    provides=$(rpm -q --provides xcp-ng-release 2>/dev/null); then
+# Each key is checked on every boot, so a write cut short is completed later.
+if provides=$(rpm -q --provides xcp-ng-release 2>/dev/null); then
     prov() { printf '%s\n' "$provides" | sed -n "s/^$1 = //p" | head -n 1; }
     while IFS='|' read -r key value; do
         [ -n "$value" ] && ! grep -q "^$key=" /etc/xensource-inventory &&
