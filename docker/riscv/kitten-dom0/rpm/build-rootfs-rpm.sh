@@ -205,10 +205,8 @@ printf '/dev/vda / ext4 defaults 0 1\n' >"$R/etc/fstab"
 
 log "units"
 cp -r "$RD"/units/* "$R/etc/systemd/system/"
-# Xen's own units come with xen-tools; xenconsoled reads its log settings
-# from xencommons, and fails on an empty log directory
-printf 'XENCONSOLED_TRACE=guest\nXENCONSOLED_LOG_DIR=/var/log/xen/console\n' \
-  >>"$R/etc/sysconfig/xencommons"
+# Xen's own units come with xen-tools; xenconsoled's log settings are in
+# the xenconsoled.service.d drop-in copied above
 for u in proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service \
   xcpng-riscv-host.service xcpng-riscv-firstboot.service dom0term.service \
   v6d.service gencert.service wsproxy.socket toolstack.target chronyd.service \
