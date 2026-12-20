@@ -6,6 +6,13 @@ set -u
 # Without it they would start on no host identity: fail here, so systemd
 # holds back xen-init-dom0 and xapi (both Require this unit)
 /usr/libexec/gen-xensource-inventory
+# A key appended below and cut short (power lost mid-write) leaves a last
+# line with no newline: drop it, so it is written again in full and not
+# glued to the next append, nor left as an unclosed quote when sourced
+f=/etc/xensource-inventory
+if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then
+    sed -i '$d' "$f"
+fi
 # shellcheck disable=SC1091
 . /etc/xensource-inventory 2>/dev/null
 if [ -z "${INSTALLATION_UUID:-}" ] || [ -z "${CONTROL_DOMAIN_UUID:-}" ]; then
