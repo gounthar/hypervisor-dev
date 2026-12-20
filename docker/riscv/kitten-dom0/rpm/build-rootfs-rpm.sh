@@ -19,8 +19,11 @@
 # serial console says how to add a key, unless the toolstack RPMs hold
 # xcp-ng-config: it sets PermitRootLogin yes, as XCP-ng does on x86.
 # ROOT_PW_HASH=<file under /in> sets root's password from the crypt hash
-# on that file's first line (openssl passwd -6, or mkpasswd). Without it
-# root keeps the password of the dom0 payload, whose default is public.
+# on that file's first line (openssl passwd -6, or mkpasswd). It is
+# required: without it, or with an empty file, the build stops at once.
+# ROOT_PW_PUBLIC=1 builds without it, and root keeps the password of the
+# dom0 payload, a public default: test images only, since xcp-ng-config
+# lets SSH take root passwords.
 set -euo pipefail
 
 IN=${IN:-/in}
@@ -35,6 +38,7 @@ SIZE=${IMG_SIZE:-12G}
 PAYLOAD=$IN/dom0-payload.tar.gz
 SSH_PUBKEY=${SSH_PUBKEY:-}
 ROOT_PW_HASH=${ROOT_PW_HASH:-}
+ROOT_PW_PUBLIC=${ROOT_PW_PUBLIC:-}
 log() { echo "== $*"; }
 
 for f in "$PAYLOAD" "$IN"/rpms/xapi-core-*.rpm; do
@@ -49,6 +53,26 @@ done
 DNF=(dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False
   --setopt=tsflags=nodocs --disablerepo=xcp-ng-base)
 
+# A plain password passed by mistake would land in /etc/shadow as it is:
+# no login would match it, and the image would carry it in clear. Only a
+# SHA-512 or yescrypt crypt string is accepted. Checked before
+# anything is installed: it needs only head and grep.
+if [ -n "$ROOT_PW_HASH" ]; then
+  # shellcheck disable=SC2016 # a literal regex, $ is not a variable here
+  if ! head -n 1 "$ROOT_PW_HASH" 2>/dev/null | grep -qE '^\$(6|y)\$[./A-Za-z0-9$=]+$'; then
+    echo "Error: ROOT_PW_HASH $ROOT_PW_HASH does not start with a \$6\$ or \$y\$ crypt hash" >&2
+    exit 1
+  fi
+elif [ "$ROOT_PW_PUBLIC" != 1 ]; then
+  echo "Error: set ROOT_PW_HASH to a file under /in holding root's crypt hash," >&2
+  echo "  made with: (umask 077; openssl passwd -6 >root-pw.hash)" >&2
+  echo "or ROOT_PW_PUBLIC=1 to keep the payload's public default password" >&2
+  echo "(test images only: SSH accepts root passwords with xcp-ng-config)" >&2
+  exit 1
+else
+  echo "Warning: ROOT_PW_PUBLIC=1, root keeps the payload's public default password" >&2
+fi
+
 log "tools for the build"
 dnf -y -q install binutils e2fsprogs shadow-utils cpio openssh >/dev/null
 # Checked now, not after the hours of the build: a missing file, or a
@@ -59,14 +83,6 @@ if [ -n "$SSH_PUBKEY" ]; then
     echo "Error: SSH_PUBKEY $SSH_PUBKEY is not an OpenSSH public key file" >&2
     exit 1
   fi
-fi
-# A plain password passed by mistake would land in /etc/shadow as it is:
-# no login would match it, and the image would carry it in clear. Only a
-# SHA-512 or yescrypt crypt string is accepted.
-if [ -n "$ROOT_PW_HASH" ] &&
-  ! head -n 1 "$ROOT_PW_HASH" 2>/dev/null | grep -qE '^\$(6|y)\$[./A-Za-z0-9$=]+$'; then
-  echo "Error: ROOT_PW_HASH $ROOT_PW_HASH does not start with a \$6\$ or \$y\$ crypt hash" >&2
-  exit 1
 fi
 
 log "Kitten base"
@@ -160,7 +176,7 @@ if [ -n "$ROOT_PW_HASH" ]; then
   echo "root password from ROOT_PW_HASH"
 else
   roothash=$(tar -xzOf "$PAYLOAD" ./etc/shadow | awk -F: '$1 == "root" { print $2 }')
-  echo "root password from the payload (public default unless it was changed)"
+  echo "root password from the payload (ROOT_PW_PUBLIC=1: public default)"
 fi
 [ -n "$roothash" ] && chroot "$R" usermod -p "$roothash" root
 
