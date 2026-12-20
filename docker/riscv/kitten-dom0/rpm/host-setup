@@ -6,12 +6,47 @@ set -u
 # Without it they would start on no host identity: fail here, so systemd
 # holds back xen-init-dom0 and xapi (both Require this unit)
 /usr/libexec/gen-xensource-inventory
+# A key appended below and cut short (power lost mid-write) leaves a last
+# line with no newline: drop it, so it is written again in full and not
+# glued to the next append, nor left as an unclosed quote when sourced
+f=/etc/xensource-inventory
+if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then
+    sed -i '$d' "$f"
+fi
 # shellcheck disable=SC1091
 . /etc/xensource-inventory 2>/dev/null
 if [ -z "${INSTALLATION_UUID:-}" ] || [ -z "${CONTROL_DOMAIN_UUID:-}" ]; then
     echo "host-setup: no usable /etc/xensource-inventory" >&2
     exit 1
 fi
+# The version and branding keys the XCP-ng installer writes on x86. xsconsole
+# does not start without them, and xapi reports no product version to XO.
+# Versions come from what xcp-ng-release provides; its %post keeps them up to
+# date from then on. A key that is already there is left alone.
+# Each key is checked on every boot, so a write cut short is completed later.
+if provides=$(rpm -q --provides xcp-ng-release 2>/dev/null); then
+    prov() { printf '%s\n' "$provides" | sed -n "s/^$1 = //p" | head -n 1; }
+    while IFS='|' read -r key value; do
+        [ -n "$value" ] && ! grep -q "^$key=" /etc/xensource-inventory &&
+            printf "%s='%s'\n" "$key" "$value" >>/etc/xensource-inventory
+    done <<EOF
+PRODUCT_VERSION|$(prov product-version)
+PRODUCT_VERSION_TEXT|$(prov product-version-text)
+PRODUCT_VERSION_TEXT_SHORT|$(prov product-version-text-short)
+PLATFORM_VERSION|$(prov platform-version)
+PLATFORM_NAME|XCP
+PRODUCT_NAME|xenenterprise
+PRODUCT_BRAND|XCP-ng
+COMPANY_PRODUCT_BRAND|XCP-ng
+COMPANY_NAME|Vates, XenServer, and others
+COMPANY_NAME_SHORT|Vates, XenServer, and others
+BRAND_CONSOLE|Xen Orchestra
+BRAND_CONSOLE_URL|https://xcp-ng.org
+EOF
+fi
+# The x86 installer also writes this file, and xsconsole stops with a KeyError
+# when it is missing.
+[ -e /etc/sysconfig/network ] || echo 'NETWORKING=yes' >/etc/sysconfig/network
 # ponytail: QEMU user networking always hands out 10.0.2.15, so no DHCP
 # client; use one once dom0 runs on other networks. Only on QEMU virt: a
 # board's NIC can be eth0 too (the K3's, by its .link), and DHCP is
