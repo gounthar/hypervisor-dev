@@ -57,9 +57,12 @@ DNF=(dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=Fal
 # no login would match it, and the image would carry it in clear. Only a
 # SHA-512 or yescrypt crypt string is accepted. Checked before
 # anything is installed: it needs only head and grep.
+# The hash is read once, here, and that checked value is what root gets.
+roothash=
 if [ -n "$ROOT_PW_HASH" ]; then
+  roothash=$(head -n 1 "$ROOT_PW_HASH" 2>/dev/null || true)
   # shellcheck disable=SC2016 # a literal regex, $ is not a variable here
-  if ! head -n 1 "$ROOT_PW_HASH" 2>/dev/null | grep -qE '^\$(6|y)\$[./A-Za-z0-9$=]+$'; then
+  if ! printf '%s\n' "$roothash" | grep -qE '^\$(6|y)\$[./A-Za-z0-9$=]+$'; then
     echo "Error: ROOT_PW_HASH $ROOT_PW_HASH does not start with a \$6\$ or \$y\$ crypt hash" >&2
     exit 1
   fi
@@ -172,7 +175,6 @@ tar -xzOf "$PAYLOAD" ./etc/passwd | while IFS=: read -r name _ uid gid _ home sh
   chroot "$R" useradd -u "$uid" -g "$gid" -d "$home" -s "$shell" -M "$name"
 done
 if [ -n "$ROOT_PW_HASH" ]; then
-  roothash=$(head -n 1 "$ROOT_PW_HASH")
   echo "root password from ROOT_PW_HASH"
 else
   roothash=$(tar -xzOf "$PAYLOAD" ./etc/shadow | awk -F: '$1 == "root" { print $2 }')
@@ -327,6 +329,11 @@ if [ -d "$IN/overlay" ]; then
   # sshd's StrictModes then refused /root/.ssh/authorized_keys.
   tar -C "$IN/overlay" --owner=0 --group=0 -cf - . |
     tar -C "$R" --no-overwrite-dir -xf -
+  # An overlay /etc/shadow would replace the password set above
+  if [ -n "$ROOT_PW_HASH" ] && [ -e "$IN/overlay/etc/shadow" ]; then
+    chroot "$R" usermod -p "$roothash" root
+    echo "overlay has /etc/shadow: root password set again from ROOT_PW_HASH"
+  fi
 fi
 
 log "image"
