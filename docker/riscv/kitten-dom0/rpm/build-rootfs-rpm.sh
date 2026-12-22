@@ -174,6 +174,17 @@ tar -xzOf "$PAYLOAD" ./etc/passwd | while IFS=: read -r name _ uid gid _ home sh
   chroot "$R" groupadd -g "$gid" "$name" 2>/dev/null || true
   chroot "$R" useradd -u "$uid" -g "$gid" -d "$home" -s "$shell" -M "$name"
 done
+# Same for the accounts of xenopsd (qemu, qemu_base, swtpm_base) and xcp-rrdd
+# (group rrdmetrics): replay their %pre, so the uids stay the packages' own.
+# pygrub-wrapper drops to qemu_base's uid and crashes without it.
+for p in xenopsd xcp-rrdd; do
+  pre=$(rpm --root "$R" -q --qf '%{PREIN}' "$p")
+  chroot "$R" /bin/sh -c "$pre"
+done
+for a in "passwd qemu" "passwd qemu_base" "passwd swtpm_base" "group rrdmetrics"; do
+  # shellcheck disable=SC2086 # two words on purpose: database and name
+  chroot "$R" getent $a >/dev/null || { echo "missing account: $a" >&2; exit 1; }
+done
 if [ -n "$ROOT_PW_HASH" ]; then
   echo "root password from ROOT_PW_HASH"
 else
@@ -225,7 +236,10 @@ log "units"
 cp -r "$RD"/units/* "$R/etc/systemd/system/"
 # Xen's own units come with xen-tools; xenconsoled's log settings are in
 # the xenconsoled.service.d drop-in copied above
-for u in proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service \
+# dbus: the release package's preset disables everything it doesn't name, and
+# dbus.socket and systemd-logind then fail at boot (no dbus.service alias)
+for u in dbus-broker.service dbus.socket \
+  proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service \
   xcpng-riscv-host.service xcpng-riscv-firstboot.service dom0term.service \
   v6d.service gencert.service wsproxy.socket toolstack.target chronyd.service \
   xcpng-k3-fan.service clock-stamp.timer; do
