@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build an AlmaLinux Kitten dom0 image from the meta-xcpng toolstack RPMs,
 # started by their own systemd units. The RISC-V pieces the RPM set does
-# not have (our hotplug scripts and SR driver, the QEMU keymap vncterm
-# reads, the domU kernel and initrd) come from the dom0 payload, by a
+# not have (our hotplug scripts, the QEMU keymap vncterm reads,
+# the domU kernel and initrd) come from the dom0 payload, by a
 # fixed list; the rest of the payload is not used.
 #
 # Runs as root in a riscv64 AlmaLinux Kitten container, with this
@@ -163,7 +163,7 @@ fi
 log "RISC-V extras from the payload"
 extras=(
   ./usr/lib/xenopsd/vif-riscv ./usr/lib/xenopsd/block-riscv
-  ./opt/xensource/sm/rawfileSR ./usr/libexec/xenopsd-stub
+  ./usr/libexec/xenopsd-stub
   ./usr/libexec/gen-xensource-inventory ./usr/bin/xe-vm-from-cfg
   ./usr/share/qemu/keymaps/en-us ./domu
 )
@@ -228,6 +228,12 @@ install -d -m 755 "$R/etc/sysconfig/network-scripts/interface-rename-data"
 # without it (no SWIOTLB_XEN on RISC-V; the rule says why)
 install -D -m 644 "$RD/conf/99-xen-nic-no-sg.rules" \
   "$R/etc/udev/rules.d/99-xen-nic-no-sg.rules"
+# The raw-file SR driver. From here, not from the payload: a payload is
+# often reused, and an old one brought back a driver without vdi_clone.
+for op in vdi_clone vdi_update; do
+  grep -q "^$op)" "$RD/rawfileSR" || { echo "rawfileSR has no $op" >&2; exit 1; }
+done
+install -D -m 755 "$RD/rawfileSR" "$R/opt/xensource/sm/rawfileSR"
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
 install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
 install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
