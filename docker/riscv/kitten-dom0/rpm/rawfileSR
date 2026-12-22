@@ -158,6 +158,8 @@ sr_delete)
     for f in "$DIR"/*.raw; do
         [ -f "$f" ] && fail "SR is not empty"
     done
+    # What a clone killed half way leaves behind
+    rm -f "$DIR"/*.raw.tmp
     [ -n "$SR_PATH" ] || umount "$DIR" >> "$LOG" 2>&1
     rmdir "$DIR" 2>/dev/null
     ok
@@ -203,14 +205,19 @@ vdi_clone)
     # Check the space first: on a directory SR, a full disk is dom0's
     need=$(du -k "$src" | cut -f 1)
     set -- $(df -k "$DIR" | tail -n 1)
-    [ "$4" -gt "$need" ] || fail "$need KiB needed, $4 KiB free in $DIR"
+    # Leave 256 MiB: this can be the disk dom0 runs from
+    [ "$4" -gt $((need + 262144)) ] ||
+        fail "$need KiB needed plus 256 MiB spare, $4 KiB free in $DIR"
     new=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$new.raw
     cp --sparse=always "$src" "$file.tmp" 2>> "$LOG" || {
         rm -f "$file.tmp"
         fail "cannot copy $src"
     }
-    chmod 600 "$file.tmp" && mv "$file.tmp" "$file"
+    { chmod 600 "$file.tmp" && mv "$file.tmp" "$file"; } 2>> "$LOG" || {
+        rm -f "$file.tmp"
+        fail "cannot rename $file.tmp"
+    }
     size=$(stat -c %s "$file")
     # xapi sets the name, description and snapshot fields afterwards
     if ! ref=$(xapi VDI.db_introduce "$(str "$SESSION")" "$(str "$new")" \

@@ -264,8 +264,10 @@ done
 # The packages installed with noscripts never applied their presets, which
 # start storage, multipath and first-boot setup among others. enable-only:
 # what the loop above enables on purpose stays, whatever a preset says.
+# Masked units (links to /dev/null) have no preset to apply.
 mapfile -t units < <(xargs rpm --root "$R" -ql </tmp/noscripts |
-  sed -nE 's#^/usr/lib/systemd/system/([^/@]+\.(service|socket|timer|path|target))$#\1#p' | sort -u)
+  grep -E '^/(usr/lib|etc)/systemd/system/[^/@]+\.(service|socket|timer|path|target|slice)$' |
+  while read -r u; do [ "$(readlink "$R$u")" = /dev/null ] || echo "${u##*/}"; done | sort -u)
 [ ${#units[@]} -gt 0 ] || { echo "no units in the toolstack packages" >&2; exit 1; }
 chroot "$R" systemctl preset --preset-mode=enable-only "${units[@]}"
 # sm's install script enables this one by hand, no preset names it
