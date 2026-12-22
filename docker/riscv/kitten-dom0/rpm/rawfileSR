@@ -129,7 +129,7 @@ sr_get_driver_info)
     caps=""
     for c in SR_CREATE SR_DELETE SR_ATTACH SR_DETACH SR_SCAN SR_UPDATE \
         VDI_CREATE VDI_DELETE VDI_ATTACH VDI_DETACH VDI_ACTIVATE VDI_DEACTIVATE \
-        VDI_CLONE; do
+        VDI_CLONE VDI_SNAPSHOT; do
         caps="$caps$(str $c)"
     done
     respond "<value><struct>$(member name "$(str rawfile)")$(member description \
@@ -193,15 +193,17 @@ vdi_create)
         "$(str "$VDI_UUID")")</struct></value>"
     exit 0
     ;;
-vdi_clone)
+vdi_clone | vdi_snapshot)
     # A full copy, kept sparse, so only the blocks the source holds are
     # written. Without VDI_CLONE, xapi falls back to VDI.copy, which
-    # writes every block of the virtual size. Refused while the source
-    # is attached: a copy of a disk in use is not consistent.
+    # writes every block of the virtual size. A snapshot is the same
+    # copy: xapi marks it as a snapshot itself. Refused while the source
+    # is attached for writing: a copy of a disk in use is not consistent.
     src=$DIR/$VDI_LOC.raw
     [ -f "$src" ] || fail "no file for VDI $VDI_UUID"
     dev=$(loop_of "$src")
-    [ -z "$dev" ] || fail "$src is attached on $dev"
+    [ -z "$dev" ] || [ "$(cat "/sys/block/${dev#/dev/}/ro")" = 1 ] ||
+        fail "$src is attached on $dev"
     # Check the space first: on a directory SR, a full disk is dom0's
     need=$(du -k "$src" | cut -f 1)
     set -- $(df -k "$DIR" | tail -n 1)
@@ -231,7 +233,7 @@ vdi_clone)
         rm -f "$file"
         fail "VDI.db_introduce failed"
     fi
-    log "cloned $src to $file ($size bytes) as $ref"
+    log "$CMD: copied $src to $file ($size bytes) as $ref"
     update_sizes
     respond "<value><struct>$(member uuid "$(str "$new")")$(member location \
         "$(str "$new")")</struct></value>"
