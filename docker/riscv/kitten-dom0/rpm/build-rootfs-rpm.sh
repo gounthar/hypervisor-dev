@@ -132,8 +132,10 @@ for r in "$IN"/rpms/*.rpm; do
   *) toolstack+=("$r") ;;
   esac
 done
+rpm --root "$R" -qa --qf '%{NAME}\n' | sort >/tmp/with-scripts
 dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False \
   --setopt=tsflags=nodocs,noscripts install "${toolstack[@]}"
+rpm --root "$R" -qa --qf '%{NAME}\n' | sort | comm -13 /tmp/with-scripts - >/tmp/noscripts
 echo "installed ${#toolstack[@]} toolstack RPMs"
 
 # XCP-ng's firewall rules: a trigger of xcp-ng-release-config patches them
@@ -253,6 +255,18 @@ for u in dbus-broker.service dbus.socket \
   xcpng-k3-fan.service clock-stamp.timer; do
   chroot "$R" systemctl enable "$u"
 done
+# The packages installed with noscripts never applied their presets, which
+# start storage, multipath and first-boot setup among others. enable-only:
+# what the loop above enables on purpose stays, whatever a preset says.
+mapfile -t units < <(xargs rpm --root "$R" -ql </tmp/noscripts |
+  sed -nE 's#^/usr/lib/systemd/system/([^/@]+\.(service|socket|timer|path|target))$#\1#p' | sort -u)
+[ ${#units[@]} -gt 0 ] || { echo "no units in the toolstack packages" >&2; exit 1; }
+chroot "$R" systemctl preset --preset-mode=enable-only "${units[@]}"
+# sm's install script enables this one by hand, no preset names it
+[ ! -e "$R/usr/lib/systemd/system/sr_health_check.timer" ] ||
+  chroot "$R" systemctl enable sr_health_check.timer
+# The installer makes this directory on x86; generate-iscsi-iqn writes there
+install -d -m 755 "$R/etc/firstboot.d/data"
 # chrony-wait holds time-sync.target until NTP answers, xapi starts after
 # that target, and xapi is what brings the management interface up: the
 # wait cannot succeed and always runs to its 120 s timeout
