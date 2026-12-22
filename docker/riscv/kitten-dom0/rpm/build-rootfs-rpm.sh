@@ -185,6 +185,14 @@ for a in "passwd qemu" "passwd qemu_base" "passwd swtpm_base" "group rrdmetrics"
   # shellcheck disable=SC2086 # two words on purpose: database and name
   chroot "$R" getent $a >/dev/null || { echo "missing account: $a" >&2; exit 1; }
 done
+# The kernel package runs depmod in %post. Without that index no module loads
+# on demand: iptables finds no nf_tables and xapi does not come up.
+for m in "$R"/usr/lib/modules/*/kernel; do
+  [ -d "$m" ] || continue
+  kver=$(basename "$(dirname "$m")")
+  chroot "$R" depmod "$kver"
+  [ -s "$R/usr/lib/modules/$kver/modules.dep" ] || { echo "no module index for $kver" >&2; exit 1; }
+done
 if [ -n "$ROOT_PW_HASH" ]; then
   echo "root password from ROOT_PW_HASH"
 else
