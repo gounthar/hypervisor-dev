@@ -1,0 +1,105 @@
+# The RISC-V parts of dom0 that no other package has: helper programs,
+# settings and units. The dom0 image and the installer both need them.
+# build-pkg.sh stages the files; the paths below are the whole contract.
+%global debug_package %{nil}
+Name:           xcpng-riscv64-dom0
+Version:        1.0.0
+Release:        1%{?dist}
+Summary:        RISC-V helpers and settings for an XCP-ng dom0
+License:        GPL-2.0-only
+ExclusiveArch:  riscv64
+Source0:        %{name}-%{version}.tar.gz
+BuildRequires:  systemd-rpm-macros
+Requires:       xcp-networkd xenopsd-xc xapi-core vncterm
+Requires:       iproute
+%{?systemd_requires}
+
+%description
+Helper programs, settings and systemd units an XCP-ng dom0 needs on
+riscv64: Linux bridges without brctl, VIF and VBD scripts, the host
+inventory, the first-boot network set-up.
+
+%package -n xcpng-riscv64-board-k3
+Summary:        SpacemiT K3 board settings for an XCP-ng dom0
+Requires:       %{name} = %{version}-%{release}
+
+%description -n xcpng-riscv64-board-k3
+Fan service, network card name and network card settings of the
+SpacemiT K3 board.
+
+%prep
+%setup -q
+
+%install
+cp -a root/. %{buildroot}/
+# The Tools SR (type iso) only plugs once its directory exists, and no
+# other package creates it. No riscv64 guest tools ISO goes in it yet.
+install -d -m 755 %{buildroot}/opt/xensource/packages/iso
+# With this directory, xcp-networkd orders the cards by their eth<N>
+# names, so eth0's bridge is xenbr0. Without it networkd calls
+# biosdevname, which riscv64 doesn't have, and every bridge is br<dev>.
+install -d -m 755 %{buildroot}/etc/sysconfig/network-scripts/interface-rename-data
+# The x86 installer makes this one; generate-iscsi-iqn writes there
+install -d -m 755 %{buildroot}/etc/firstboot.d/data
+
+%post
+%systemd_post xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+# Open vSwitch isn't built for riscv64. xcp-networkd owns the file, and a
+# host's own choice must survive updates: first install only.
+if [ $1 -eq 1 ]; then
+    echo bridge > /etc/xensource/network.conf
+    # chrony-wait can't succeed before xapi brings the management
+    # interface up, and xapi waits for it: 120 s lost at every boot
+    systemctl mask chrony-wait.service >/dev/null 2>&1 || :
+fi
+
+%preun
+%systemd_preun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+
+%postun
+%systemd_postun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :; fi
+
+%post -n xcpng-riscv64-board-k3
+%systemd_post xcpng-k3-fan.service
+
+%preun -n xcpng-riscv64-board-k3
+%systemd_preun xcpng-k3-fan.service
+
+%files
+%dir /usr/libexec/xcpng-riscv
+/usr/libexec/xcpng-riscv/brctl
+/usr/libexec/xcpng-riscv/host-setup
+/usr/libexec/xcpng-riscv/firstboot
+/usr/libexec/xcpng-riscv/vncterm-guest
+/usr/libexec/xcpng-riscv/dom0term.sh
+/usr/libexec/xenopsd-stub
+/usr/libexec/gen-xensource-inventory
+/usr/lib/xenopsd/vif-riscv
+/usr/lib/xenopsd/block-riscv
+/usr/bin/xe-vm-from-cfg
+/opt/xensource/sm/rawfileSR
+%config(noreplace) /etc/xapi.conf.d/riscv.conf
+%config(noreplace) /etc/xenopsd.conf.d/riscv.conf
+%dir /etc/xcp-networkd.conf.d
+%config(noreplace) /etc/xcp-networkd.conf.d/riscv.conf
+/usr/lib/systemd/system-preset/80-xcpng-riscv.preset
+/usr/lib/systemd/system/xcpng-riscv-host.service
+/usr/lib/systemd/system/xcpng-riscv-firstboot.service
+/usr/lib/systemd/system/clock-stamp.service
+/usr/lib/systemd/system/clock-stamp.timer
+/usr/lib/systemd/system/*.service.d/riscv.conf
+%dir /opt/xensource/packages/iso
+%dir /etc/sysconfig/network-scripts/interface-rename-data
+%dir /etc/firstboot.d/data
+
+%files -n xcpng-riscv64-board-k3
+/usr/libexec/xcpng-riscv/k3-fan
+/usr/lib/systemd/system/xcpng-k3-fan.service
+/usr/lib/systemd/system-preset/80-xcpng-k3.preset
+/etc/systemd/network/10-xcpng-k3-eth0.link
+/etc/udev/rules.d/99-xen-nic-no-sg.rules
+
+%changelog
+* Wed Dec 23 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-1
+- First package: the files build-rootfs-rpm.sh put in the dom0 image
