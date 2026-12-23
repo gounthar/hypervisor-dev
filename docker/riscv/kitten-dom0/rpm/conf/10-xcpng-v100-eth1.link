@@ -1,0 +1,12 @@
+# Onboard Intel E810 port 1 of the SpacemiT V100 board is eth1, the kind of
+# name an XCP-ng host gives its cards. Matched by its PCI address: ID_PATH
+# starts with the platform name of the PCIe controller on this board.
+# The first matching .link wins, so this repeats what 99-default.link
+# sets besides the name.
+[Match]
+Path=*-pci-0003:01:00.1
+
+[Link]
+Name=eth1
+AlternativeNamesPolicy=database onboard slot path mac
+MACAddressPolicy=none
