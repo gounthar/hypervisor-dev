@@ -77,7 +77,8 @@ else
 fi
 
 log "tools for the build"
-dnf -y -q install binutils e2fsprogs shadow-utils cpio openssh >/dev/null
+dnf -y -q install binutils e2fsprogs shadow-utils cpio openssh \
+  rpm-build systemd-rpm-macros >/dev/null
 # Checked now, not after the hours of the build: a missing file, or a
 # private key passed by mistake (it would end up readable in the image)
 if [ -n "$SSH_PUBKEY" ]; then
@@ -132,6 +133,12 @@ for r in "$IN"/rpms/*.rpm; do
   *) toolstack+=("$r") ;;
   esac
 done
+# Our own RISC-V parts, packaged from this tree: the installer uses the
+# same packages, so the two cannot differ
+log "RISC-V packages from this tree"
+rm -rf /tmp/pkg && mkdir /tmp/pkg
+"$RD/pkg/build-pkg.sh" /tmp/pkg >/tmp/pkg.log 2>&1 || { cat /tmp/pkg.log >&2; exit 1; }
+toolstack+=(/tmp/pkg/*/*.rpm)
 rpm --root "$R" -qa --qf '%{NAME}\n' | sort >/tmp/with-scripts
 dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False \
   --setopt=tsflags=nodocs,noscripts install "${toolstack[@]}"
@@ -162,11 +169,10 @@ fi
 
 log "RISC-V extras from the payload"
 extras=(
-  ./usr/lib/xenopsd/vif-riscv ./usr/lib/xenopsd/block-riscv
-  ./usr/libexec/xenopsd-stub
-  ./usr/libexec/gen-xensource-inventory ./usr/bin/xe-vm-from-cfg
-  ./usr/share/qemu/keymaps/en-us ./domu
+  ./domu
 )
+# Only for rounds without the qemu package, which owns this file
+[ -e "$R/usr/share/qemu/keymaps/en-us" ] || extras+=(./usr/share/qemu/keymaps/en-us)
 tar -C "$R" -xzf "$PAYLOAD" "${extras[@]}"
 # Accounts vncterm needs (its RPM makes them in %pre, and scriptlets are
 # off), from the payload, and root's password
@@ -204,54 +210,23 @@ fi
 [ -n "$roothash" ] && chroot "$R" usermod -p "$roothash" root
 
 log "RISC-V configuration"
-install -D -m 644 "$RD/conf/xapi-riscv.conf" "$R/etc/xapi.conf.d/riscv.conf"
-# The Tools SR (type iso) only plugs once its directory exists; no package
-# creates it, and no riscv64 guest tools ISO goes in it yet.
-install -d -m 755 "$R/opt/xensource/packages/iso"
-install -D -m 644 "$RD/conf/xenopsd-riscv.conf" "$R/etc/xenopsd.conf.d/riscv.conf"
+# The settings files and helpers come with xcpng-riscv64-dom0 and
+# xcpng-riscv64-board-k3. Scriptlets are off here, so what their %post
+# does is done below: network.conf, the units, chrony-wait.
 # Linux bridges, not Open vSwitch (not built for riscv64)
 install -D -m 644 "$RD/conf/network.conf" "$R/etc/xensource/network.conf"
-# networkd bridges with brctl, which Kitten lacks: an ip link shim (it
-# has no conf.d)
-install -D -m 755 "$RD/brctl" "$R/usr/libexec/xcpng-riscv/brctl"
-echo "brctl=/usr/libexec/xcpng-riscv/brctl" >>"$R/etc/xcp-networkd.conf"
-# The K3's onboard NIC is eth0, as on an XCP-ng host (udev applies the
-# .link before anything configures the port). With interface-rename-data
-# present, xcp-networkd takes the device order from the eth<N> names, as
-# after XCP-ng's own interface-rename, so eth0's bridge is xenbr0, not
-# breth0. Without it networkd sorts with biosdevname, which riscv64 does
-# not have: the sort fails at every start, and every bridge is br<dev>.
-install -D -m 644 "$RD/conf/10-xcpng-k3-eth0.link" \
-  "$R/etc/systemd/network/10-xcpng-k3-eth0.link"
-install -d -m 755 "$R/etc/sysconfig/network-scripts/interface-rename-data"
-# Scatter-gather off on the K3's GMACs: guest TX through them is corrupt
-# without it (no SWIOTLB_XEN on RISC-V; the rule says why)
-install -D -m 644 "$RD/conf/99-xen-nic-no-sg.rules" \
-  "$R/etc/udev/rules.d/99-xen-nic-no-sg.rules"
-# The raw-file SR driver. From here, not from the payload: a payload is
-# often reused, and an old one brought back a driver without vdi_clone.
-for op in vdi_clone vdi_update; do
-  grep -q "^$op)" "$RD/rawfileSR" || { echo "rawfileSR has no $op" >&2; exit 1; }
-done
-install -D -m 755 "$RD/rawfileSR" "$R/opt/xensource/sm/rawfileSR"
-install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
-install -D -m 755 "$RD/vncterm-guest" "$R/usr/libexec/xcpng-riscv/vncterm-guest"
-install -D -m 755 "$RD/firstboot" "$R/usr/libexec/xcpng-riscv/firstboot"
-install -D -m 755 "$RD/k3-fan" "$R/usr/libexec/xcpng-riscv/k3-fan"
 # xapi's firewall-port plugin saves rules with the init script of
 # iptables-nft-services: without it the save exits 127 and xapi fails its
 # first start of every boot. Rounds that do not pull that package in get
 # a stand-in that only saves.
 [ -e "$R/usr/libexec/iptables/iptables.init" ] ||
   install -D -m 755 "$RD/iptables.init" "$R/usr/libexec/iptables/iptables.init"
-install -D -m 755 "$KD/dom0term.sh" "$R/usr/libexec/xcpng-riscv/dom0term.sh"
 echo xcp-ng-riscv64 >"$R/etc/hostname"
 printf '/dev/vda / ext4 defaults 0 1\n' >"$R/etc/fstab"
 
 log "units"
-cp -r "$RD"/units/* "$R/etc/systemd/system/"
 # Xen's own units come with xen-tools; xenconsoled's log settings are in
-# the xenconsoled.service.d drop-in copied above
+# the xenconsoled.service.d drop-in of xcpng-riscv64-dom0
 # dbus: the release package's preset disables everything it doesn't name, and
 # dbus.socket and systemd-logind then fail at boot (no dbus.service alias)
 for u in dbus-broker.service dbus.socket \
@@ -273,8 +248,6 @@ chroot "$R" systemctl preset --preset-mode=enable-only "${units[@]}"
 # sm's install script enables this one by hand, no preset names it
 [ ! -e "$R/usr/lib/systemd/system/sr_health_check.timer" ] ||
   chroot "$R" systemctl enable sr_health_check.timer
-# The installer makes this directory on x86; generate-iscsi-iqn writes there
-install -d -m 755 "$R/etc/firstboot.d/data"
 # chrony-wait holds time-sync.target until NTP answers, xapi starts after
 # that target, and xapi is what brings the management interface up: the
 # wait cannot succeed and always runs to its 120 s timeout
