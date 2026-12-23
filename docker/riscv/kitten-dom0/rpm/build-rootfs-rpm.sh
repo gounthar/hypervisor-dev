@@ -140,6 +140,11 @@ dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False \
   --setopt=tsflags=nodocs,noscripts install "${toolstack[@]}"
 rpm --root "$R" -qa --qf '%{NAME}\n' | sort | comm -13 /tmp/with-scripts - >/tmp/noscripts
 echo "installed ${#toolstack[@]} toolstack RPMs"
+# xapi refuses to start without this helper of the sm packages
+[ -x "$R/opt/xensource/libexec/set-iscsi-initiator" ] || {
+  echo "Error: no set-iscsi-initiator in the image, are the sm RPMs in $IN/rpms?" >&2
+  exit 1
+}
 
 # XCP-ng's firewall rules: a trigger of xcp-ng-release-config patches them
 # into the stock /etc/sysconfig/iptables when the iptables service package
