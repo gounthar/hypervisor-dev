@@ -230,8 +230,8 @@ install -D -m 644 "$RD/conf/99-xen-nic-no-sg.rules" \
   "$R/etc/udev/rules.d/99-xen-nic-no-sg.rules"
 # The raw-file SR driver. From here, not from the payload: a payload is
 # often reused, and an old one brought back a driver without vdi_clone.
-for op in vdi_clone vdi_update; do
-  grep -q "^$op)" "$RD/rawfileSR" || { echo "rawfileSR has no $op" >&2; exit 1; }
+for op in vdi_clone vdi_snapshot vdi_update; do
+  grep -qE "^([a-z_]+ \| )*$op( \||\))" "$RD/rawfileSR" || { echo "rawfileSR has no $op" >&2; exit 1; }
 done
 install -D -m 755 "$RD/rawfileSR" "$R/opt/xensource/sm/rawfileSR"
 install -D -m 755 "$RD/host-setup" "$R/usr/libexec/xcpng-riscv/host-setup"
