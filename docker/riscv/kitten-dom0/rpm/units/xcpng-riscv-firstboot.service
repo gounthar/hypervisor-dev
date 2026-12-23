@@ -1,8 +1,10 @@
 [Unit]
 Description=RISC-V dom0: pool name and PIFs once xapi is up
 Requires=xapi.service
-After=xapi-init-complete.target xapi.service
-Wants=xapi-init-complete.target
+# Not after xapi-init-complete.target: xapi waits for a management address
+# before it completes, and this service is what sets that up. The script
+# waits until xapi answers.
+After=xapi.service
 
 [Service]
 Type=oneshot
