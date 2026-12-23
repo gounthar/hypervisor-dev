@@ -163,8 +163,12 @@ sr_create)
         # Only an empty device: storage-init runs wipefs on it first
         sig=$(wipefs "$SR_DEV" 2>> "$LOG") || fail "cannot read $SR_DEV"
         [ -z "$sig" ] || fail "$SR_DEV is not empty, run wipefs -a on it first"
-        mkfs.ext4 -q -m 0 "$SR_DEV" >> "$LOG" 2>&1 ||
-            fail "cannot make a file system on $SR_DEV"
+        # It was empty, so clear it again if this fails: the next try would
+        # refuse what this one left
+        if ! mkfs.ext4 -q -m 0 "$SR_DEV" >> "$LOG" 2>&1 || ! ensure_mounted; then
+            wipefs -a "$SR_DEV" >> "$LOG" 2>&1
+            fail "cannot make or mount a file system on $SR_DEV"
+        fi
     fi
     ensure_mounted || fail "cannot prepare $DIR"
     ok
