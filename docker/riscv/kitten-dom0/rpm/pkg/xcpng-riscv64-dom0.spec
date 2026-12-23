@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -101,6 +101,10 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/udev/rules.d/99-xen-nic-no-sg.rules
 
 %changelog
+* Wed Dec 23 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-3
+- rawfileSR: refuse an empty path or device, instead of making the SR in RAM
+  (gounthar/xcpng-riscv64-stack#451)
+
 * Wed Dec 23 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-2
 - rawfileSR: take snapshots, and keep the disks on a partition, so that an
   installed host has local storage (gounthar/xcpng-riscv64-stack#451)
