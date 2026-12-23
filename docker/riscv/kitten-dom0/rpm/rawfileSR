@@ -88,6 +88,12 @@ SR_PATH=$(dconf path)
 SR_DEV=$(dconf device)
 DIR=${SR_PATH:-$MNT}/$SR_UUID
 [ -z "$SR_PATH" ] || [ -z "$SR_DEV" ] || fail "give a path or a device, not both"
+# An empty value must not end up as an SR in RAM
+case "$CMD$REQ" in
+sr_create*'<member><name>path</name><value></value>'* | sr_create*'<member><name>path</name><value/>'* | \
+    sr_create*'<member><name>device</name><value></value>'* | sr_create*'<member><name>device</name><value/>'*)
+    fail "the path or device is empty" ;;
+esac
 log "$CMD sr=$SR_UUID vdi=$VDI_UUID args=$(arg 1) $(arg 2)"
 
 # The loop device backing a file. Not from losetup -a: busybox prints
