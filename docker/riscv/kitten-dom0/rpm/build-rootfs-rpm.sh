@@ -99,12 +99,15 @@ rm -rf "$R"
 # the Intel E810's DDP package, without which ice runs in safe mode;
 # tcpdump to debug a bridge; and iptables, which xapi runs through
 # nbd-firewall-config.sh on every network change: plain iptables
-# commands, so the nft backend serves, the one Kitten ships)
+# commands, so the nft backend serves, the one Kitten ships;
+# iscsi-initiator-utils for set-iscsi-initiator, which gives the host the
+# iSCSI name xapi has for it)
 "${DNF[@]}" install systemd systemd-udev bash python3 dnf iproute util-linux \
   kmod procps-ng coreutils findutils gawk sed grep tar gzip wget openssl \
   stunnel pam passwd shadow-utils hostname less vim-minimal e2fsprogs libnl3 \
   ncurses iputils json-c zstd ethtool openssh-server \
-  openssh-clients chrony linux-firmware tcpdump iptables-nft
+  openssh-clients chrony linux-firmware tcpdump iptables-nft \
+  iscsi-initiator-utils
 # /usr/sbin/iptables is an alternatives link made by iptables-nft's
 # scriptlet: check that it points at the nft binary. Not by running
 # iptables -V: that opens an nf_tables socket, which qemu-user (and a
