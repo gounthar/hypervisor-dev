@@ -5,7 +5,10 @@
 # for blkback. By default an SR is a tmpfs in dom0 RAM, gone at the next
 # boot, as the dom0 itself is when it runs from its initrd. With
 # device-config:path, the SR is a directory under that path instead,
-# which keeps the VDIs when dom0 has a disk root (DOM0_DISK).
+# which keeps the VDIs when dom0 has a disk root (DOM0_DISK). With
+# device-config:device, the SR is an ext4 file system on that partition:
+# created with the SR, mounted while the SR is attached. That is what
+# storage-init asks for on the first boot of an installed host.
 #
 # xapi runs it as /opt/xensource/sm/rawfileSR with one argument, an
 # XML-RPC methodCall (sm_exec.ml, xmlrpc_of_call), and parses an
@@ -82,7 +85,9 @@ VDI_UUID=$(field vdi_uuid)
 VDI_REF=$(field vdi_ref)
 VDI_LOC=$(field vdi_location)
 SR_PATH=$(dconf path)
+SR_DEV=$(dconf device)
 DIR=${SR_PATH:-$MNT}/$SR_UUID
+[ -z "$SR_PATH" ] || [ -z "$SR_DEV" ] || fail "give a path or a device, not both"
 log "$CMD sr=$SR_UUID vdi=$VDI_UUID args=$(arg 1) $(arg 2)"
 
 # The loop device backing a file. Not from losetup -a: busybox prints
@@ -111,8 +116,17 @@ update_sizes() {
         xapi SR.set_virtual_allocation "$(str "$SESSION")" "$(str "$SR_REF")" "$(str $alloc)" >/dev/null
 }
 
-# The SR's directory: a tmpfs, or a plain directory under device-config:path
+# The SR's directory: a tmpfs, a plain directory under device-config:path,
+# or the file system on device-config:device
 ensure_mounted() {
+    if [ -n "$SR_DEV" ]; then
+        # Never fall back to dom0's own disk or RAM when the device is gone
+        mountpoint -q "$DIR" && return 0
+        [ -b "$SR_DEV" ] && mkdir -p "$DIR" &&
+            mount -t ext4 -o noatime "$SR_DEV" "$DIR" >> "$LOG" 2>&1 &&
+            chmod 700 "$DIR"
+        return
+    fi
     if [ -n "$SR_PATH" ]; then
         # Private, as the tmpfs is (mode=0700): VDIs hold guest data
         mkdir -p "$DIR" && chmod 700 "$DIR"
@@ -133,16 +147,29 @@ sr_get_driver_info)
         caps="$caps$(str $c)"
     done
     respond "<value><struct>$(member name "$(str rawfile)")$(member description \
-        "$(str 'Raw files in dom0 (a tmpfs, or a directory on its disk), through loop devices and blkback')")$(member \
+        "$(str 'Raw files in dom0 (a tmpfs, a directory on its disk, or a partition), through loop devices and blkback')")$(member \
         vendor "$(str xcpng-riscv64)")$(member copyright "$(str GPLv2)")$(member \
         driver_version "$(str 0.1)")$(member required_api_version "$(str 1.0)")$(member \
         capabilities "<value><array><data>$caps</data></array></value>")$(member \
         configuration "<value><array><data><value><struct>$(member key "$(str size)")$(member \
         description "$(str 'tmpfs size, as for mount -o size= (default 256m)')")</struct></value><value><struct>$(member \
-        key "$(str path)")$(member description "$(str 'a directory on the dom0 disk instead of a tmpfs; one subdirectory per SR, named after its uuid')")</struct></value></data></array></value>")</struct></value>"
+        key "$(str path)")$(member description "$(str 'a directory on the dom0 disk instead of a tmpfs; one subdirectory per SR, named after its uuid')")</struct></value><value><struct>$(member \
+        key "$(str device)")$(member description "$(str 'an empty partition to format as ext4 and use for the SR')")</struct></value></data></array></value>")</struct></value>"
     exit 0
     ;;
 sr_create)
+    if [ -n "$SR_DEV" ]; then
+        [ -b "$SR_DEV" ] || fail "$SR_DEV is not one block device"
+        # Only an empty device: storage-init runs wipefs on it first
+        sig=$(wipefs "$SR_DEV" 2>> "$LOG") || fail "cannot read $SR_DEV"
+        [ -z "$sig" ] || fail "$SR_DEV is not empty, run wipefs -a on it first"
+        # It was empty, so clear it again if this fails: the next try would
+        # refuse what this one left
+        if ! mkfs.ext4 -q -m 0 "$SR_DEV" >> "$LOG" 2>&1 || ! ensure_mounted; then
+            wipefs -a "$SR_DEV" >> "$LOG" 2>&1
+            fail "cannot make or mount a file system on $SR_DEV"
+        fi
+    fi
     ensure_mounted || fail "cannot prepare $DIR"
     ok
     ;;
@@ -152,15 +179,26 @@ sr_attach)
     ;;
 sr_detach)
     # Keep a tmpfs mounted: unmounting it would throw the VDIs away
+    if [ -n "$SR_DEV" ] && mountpoint -q "$DIR"; then
+        umount "$DIR" >> "$LOG" 2>&1 || fail "$DIR is in use"
+        rmdir "$DIR"
+    fi
     ok
     ;;
 sr_delete)
+    # An unmounted device would look empty
+    [ -z "$SR_DEV" ] || ensure_mounted || fail "cannot mount $SR_DEV"
     for f in "$DIR"/*.raw; do
         [ -f "$f" ] && fail "SR is not empty"
     done
     # What a clone killed half way leaves behind
     rm -f "$DIR"/*.raw.tmp
-    [ -n "$SR_PATH" ] || umount "$DIR" >> "$LOG" 2>&1
+    if [ -n "$SR_DEV" ]; then
+        umount "$DIR" >> "$LOG" 2>&1 || fail "$DIR is in use"
+        wipefs -a "$SR_DEV" >> "$LOG" 2>&1 || fail "cannot clear $SR_DEV"
+    elif [ -z "$SR_PATH" ]; then
+        umount "$DIR" >> "$LOG" 2>&1
+    fi
     rmdir "$DIR" 2>/dev/null
     ok
     ;;
