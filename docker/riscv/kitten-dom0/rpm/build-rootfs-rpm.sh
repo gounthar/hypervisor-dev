@@ -5,14 +5,14 @@
 # the domU kernel and initrd) come from the dom0 payload, by a
 # fixed list; the rest of the payload is not used.
 #
-# Runs as root in a riscv64 AlmaLinux Kitten container, with this
-# directory's parent at /kd, and /in holding dom0-payload.tar.gz, the
+# Runs as root in a riscv64 AlmaLinux Kitten container, with docker/riscv
+# of this repository at /src, and /in holding dom0-payload.tar.gz, the
 # toolstack RPMs in /in/rpms and extra library RPMs (*.riscv64.rpm), and
 # optionally /in/overlay, a tree copied as is onto the root last (site
 # files: ssh keys, lab helpers, locally built tools):
-#   docker run --rm --platform linux/riscv64 -v <kitten-dom0>:/kd:ro \
+#   docker run --rm --platform linux/riscv64 -v <docker/riscv>:/src:ro \
 #     -v <in>:/in:ro -v <out>:/out quay.io/almalinuxorg/almalinux:10-kitten \
-#     /kd/rpm/build-rootfs-rpm.sh
+#     /src/kitten-dom0/rpm/build-rootfs-rpm.sh
 # SSH_PUBKEY=<file under /in> installs that public key (one or more
 # lines) as root's authorized_keys. Without it the image has no key.
 # Kitten's sshd refuses root passwords, so ssh is then closed and the
@@ -136,12 +136,16 @@ for r in "$IN"/rpms/*.rpm; do
   *) toolstack+=("$r") ;;
   esac
 done
-# Our own RISC-V parts, packaged from this tree: the installer uses the
-# same packages, so the two cannot differ
-log "RISC-V packages from this tree"
-rm -rf /tmp/pkg && mkdir /tmp/pkg
-"$RD/pkg/build-pkg.sh" /tmp/pkg >/tmp/pkg.log 2>&1 || { cat /tmp/pkg.log >&2; exit 1; }
-toolstack+=(/tmp/pkg/*/*.rpm)
+# Our own RISC-V parts. Take the packages of the set when it has them, so
+# that the image and an installed host get the same ones
+if compgen -G "$IN/rpms/xcpng-riscv64-dom0-*.rpm" >/dev/null; then
+  log "RISC-V packages from the set"
+else
+  log "RISC-V packages from this tree"
+  rm -rf /tmp/pkg && mkdir /tmp/pkg
+  "$RD/pkg/build-pkg.sh" /tmp/pkg >/tmp/pkg.log 2>&1 || { cat /tmp/pkg.log >&2; exit 1; }
+  toolstack+=(/tmp/pkg/*/*.rpm)
+fi
 rpm --root "$R" -qa --qf '%{NAME}\n' | sort >/tmp/with-scripts
 dnf -y -q --installroot="$R" --releasever=10 --setopt=install_weak_deps=False \
   --setopt=tsflags=nodocs,noscripts install "${toolstack[@]}"
