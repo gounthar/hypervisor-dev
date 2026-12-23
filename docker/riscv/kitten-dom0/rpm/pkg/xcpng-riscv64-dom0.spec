@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -26,6 +26,13 @@ Requires:       %{name} = %{version}-%{release}
 %description -n xcpng-riscv64-board-k3
 Fan service, network card name and network card settings of the
 SpacemiT K3 board.
+
+%package -n xcpng-riscv64-board-v100
+Summary:        SpacemiT V100 board settings for an XCP-ng dom0
+Requires:       %{name} = %{version}-%{release}
+
+%description -n xcpng-riscv64-board-v100
+Network card names (eth0 and eth1) of the SpacemiT V100 board.
 
 %prep
 %setup -q
@@ -100,7 +107,15 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-k3-eth0.link
 /etc/udev/rules.d/99-xen-nic-no-sg.rules
 
+%files -n xcpng-riscv64-board-v100
+/etc/systemd/network/10-xcpng-v100-eth0.link
+/etc/systemd/network/10-xcpng-v100-eth1.link
+
 %changelog
+* Wed Dec 23 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-4
+- Add xcpng-riscv64-board-v100: names of the onboard network ports
+  (gounthar/xcpng-riscv64-stack#443)
+
 * Wed Dec 23 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-3
 - rawfileSR: refuse an empty path or device, instead of making the SR in RAM
   (gounthar/xcpng-riscv64-stack#451)

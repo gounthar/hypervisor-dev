@@ -26,7 +26,9 @@ cp -r "$RD"/units/* "$U/"
 printf 'enable %s\n' xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer \
   >"$R/usr/lib/systemd/system-preset/80-xcpng-riscv.preset"
 echo "enable xcpng-k3-fan.service" >"$R/usr/lib/systemd/system-preset/80-xcpng-k3.preset"
-p 644 "$RD/conf/10-xcpng-k3-eth0.link" "$R/etc/systemd/network/10-xcpng-k3-eth0.link"
+for f in k3-eth0 v100-eth0 v100-eth1; do
+  p 644 "$RD/conf/10-xcpng-$f.link" "$R/etc/systemd/network/10-xcpng-$f.link"
+done
 p 644 "$RD/conf/99-xen-nic-no-sg.rules" "$R/etc/udev/rules.d/99-xen-nic-no-sg.rules"
 tar -C "$T" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
   -cf - "xcpng-riscv64-dom0-$V" | gzip -9n >"$T/xcpng-riscv64-dom0-$V.tar.gz"
