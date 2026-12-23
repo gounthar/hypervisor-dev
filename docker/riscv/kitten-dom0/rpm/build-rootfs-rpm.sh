@@ -223,6 +223,10 @@ log "RISC-V configuration"
 # does is done below: network.conf, the units, chrony-wait.
 # Linux bridges, not Open vSwitch (not built for riscv64)
 install -D -m 644 "$RD/conf/network.conf" "$R/etc/xensource/network.conf"
+# An old package once brought back a driver without vdi_clone
+for op in vdi_clone vdi_snapshot vdi_update; do
+  grep -qE "^([a-z_]+ \| )*$op( \||\))" "$R/opt/xensource/sm/rawfileSR" || { echo "rawfileSR has no $op" >&2; exit 1; }
+done
 # xapi's firewall-port plugin saves rules with the init script of
 # iptables-nft-services: without it the save exits 127 and xapi fails its
 # first start of every boot. Rounds that do not pull that package in get
