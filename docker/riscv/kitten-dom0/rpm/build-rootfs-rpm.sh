@@ -317,9 +317,10 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # Keep a later dnf update on dom0 from replacing what the toolstack RPMs
-# were built against (json-c, lzo and OCaml, all from Kitten), or
+# were built against (json-c and OCaml, from Kitten), or
 # installing a Kitten kernel dom0 never boots. yajl is not listed: only our
 # own repository has it, so an exclude would block nothing but our updates.
+# lzo is not listed either: xen-tools needs it from release 10 on.
 # Written only now: dnf reads the installroot's dnf.conf first, and an
 # exclude also hides command-line RPMs, so earlier it would have stopped
 # this build installing json-c. Before the overlay, so a site dnf.conf
@@ -329,7 +330,7 @@ grep -q '^\[main\]' "$R/etc/dnf/dnf.conf" || {
   echo "Error: no [main] section in $R/etc/dnf/dnf.conf" >&2
   exit 1
 }
-sed -i '/^\[main\]/a excludepkgs=ocaml* json-c lzo kernel-core' "$R/etc/dnf/dnf.conf"
+sed -i '/^\[main\]/a excludepkgs=ocaml* json-c kernel-core' "$R/etc/dnf/dnf.conf"
 
 # root's SSH key, before the overlay so a site authorized_keys there still
 # wins. No SELinux policy is installed in this root, so no labels to set.
