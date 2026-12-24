@@ -4,6 +4,15 @@
 # rrdp-netdev graphs them, and make eth0 the management PIF so VMs can
 # join its network.
 set -u
+# An update installs the new kernel next to the old one, but only as a
+# dependency, so "dnf autoremove" would delete the old one: the fallback at
+# boot. Mark it as chosen by the user, later kernels get the same mark. Once
+# per package, so that an admin can take it back.
+for k in $(rpm -qa --qf '%{name}\n' 'kernel-xcpng-riscv64*-core' | sort -u); do
+    f=/etc/firstboot.d/data/$k.marked
+    [ -e "$f" ] || { dnf -q -y --disablerepo='*' mark install "$k" && : >"$f"; } ||
+        echo "$k: could not mark it, dnf autoremove may delete older kernels" >&2
+done
 # xapi.service being started is not enough: xe is refused for a while
 i=0
 until pool=$(xe pool-list --minimal 2>/dev/null) && [ -n "$pool" ]; do
