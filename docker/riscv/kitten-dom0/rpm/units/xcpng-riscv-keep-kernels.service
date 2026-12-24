@@ -1,0 +1,9 @@
+[Unit]
+Description=RISC-V dom0: keep older kernels when dnf autoremove runs
+After=local-fs.target
+
+[Service]
+# exec and not oneshot: multi-user.target must not wait for it
+Type=exec
+ExecStart=/usr/libexec/xcpng-riscv/keep-kernels
+RuntimeMaxSec=300

@@ -1,0 +1,29 @@
+#!/bin/bash
+# An update installs the new kernel next to the old one, but only as a
+# dependency, so "dnf autoremove" would delete the old one: the fallback at
+# boot. Mark it as chosen by the user, later kernels get the same mark. Once
+# per package, so that an admin can take it back.
+# Not done in a scriptlet, because dnf can't change its database during a
+# transaction. In its own unit, because dnf can be slow and nothing at boot
+# may wait for it. exit_on_lock: dnf would wait for its lock without a limit.
+set -u
+D=/etc/firstboot.d/data
+rc=0
+# A failing rpm must not look like "no kernel": the marks below would go
+kernels=$(rpm -qa --qf '%{name}\n' 'kernel-xcpng-riscv64*-core') || exit 1
+kernels=$(sort -u <<<"$kernels")
+for k in $kernels; do
+    [ -e "$D/$k.marked" ] && continue
+    if dnf -q -y --disablerepo='*' --setopt=exit_on_lock=1 mark install "$k"; then
+        : >"$D/$k.marked" || rc=1
+    else
+        echo "$k: not marked, dnf autoremove may delete older kernels. Next try at the next boot." >&2
+        rc=1
+    fi
+done
+# A package that is gone and comes back later needs a new mark
+for f in "$D"/kernel-xcpng-riscv64*-core.marked; do
+    k=${f##*/}
+    [ -e "$f" ] && ! grep -qx "${k%.marked}" <<<"$kernels" && rm -f "$f"
+done
+exit $rc

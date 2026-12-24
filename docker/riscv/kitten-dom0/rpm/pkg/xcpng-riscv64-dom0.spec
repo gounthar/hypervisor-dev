@@ -78,6 +78,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/brctl
 /usr/libexec/xcpng-riscv/host-setup
 /usr/libexec/xcpng-riscv/firstboot
+/usr/libexec/xcpng-riscv/keep-kernels
 /usr/libexec/xcpng-riscv/vncterm-guest
 /usr/libexec/xcpng-riscv/dom0term.sh
 /usr/libexec/xenopsd-stub
@@ -93,6 +94,9 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
 /usr/lib/systemd/system/xcpng-riscv-host.service
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
+/usr/lib/systemd/system/xcpng-riscv-keep-kernels.service
+# A link in the package: presets don't enable a new unit on an update
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
 /usr/lib/systemd/system/*.service.d/riscv.conf
