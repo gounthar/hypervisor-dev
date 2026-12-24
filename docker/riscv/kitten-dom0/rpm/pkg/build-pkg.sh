@@ -11,7 +11,7 @@ V=$(sed -n 's/^Version: *//p' "$RD/pkg/xcpng-riscv64-dom0.spec")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 S=$T/xcpng-riscv64-dom0-$V; R=$S/root; L=$R/usr/libexec; U=$R/usr/lib/systemd/system
 p() { install -D -m "$1" "$2" "$3"; }
-for f in brctl host-setup vncterm-guest firstboot k3-fan; do p 755 "$RD/$f" "$L/xcpng-riscv/$f"; done
+for f in brctl host-setup vncterm-guest firstboot keep-kernels k3-fan; do p 755 "$RD/$f" "$L/xcpng-riscv/$f"; done
 p 755 "$KD/dom0term.sh" "$L/xcpng-riscv/dom0term.sh"
 p 755 "$TI/xenopsd-stub" "$L/xenopsd-stub"
 p 755 "$TI/gen-xensource-inventory" "$L/gen-xensource-inventory"

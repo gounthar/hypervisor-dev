@@ -71,6 +71,11 @@ if ! ip link show xenapi >/dev/null 2>&1; then
     ip link add xenapi type bridge && ip link set xenapi up
 fi
 mkdir -p /dev/shm/metrics
+# A dom0 with little memory gets a small reserve for allocations that can't
+# wait: 3963 kB with 1 GB, and packets of guests got lost. Only raise it, a
+# larger dom0 already has more (22528 kB with 4 GB).
+f=/proc/sys/vm/min_free_kbytes
+if [ "$(cat $f)" -lt 16384 ]; then echo 16384 >$f; fi
 # The console hint of an image built without SSH_PUBKEY, gone once root
 # has a key
 [ -s /root/.ssh/authorized_keys ] && rm -f /etc/issue.d/xcpng-ssh-key.issue

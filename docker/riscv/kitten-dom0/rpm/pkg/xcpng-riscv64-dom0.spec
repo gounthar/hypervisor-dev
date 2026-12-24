@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -78,6 +78,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/brctl
 /usr/libexec/xcpng-riscv/host-setup
 /usr/libexec/xcpng-riscv/firstboot
+/usr/libexec/xcpng-riscv/keep-kernels
 /usr/libexec/xcpng-riscv/vncterm-guest
 /usr/libexec/xcpng-riscv/dom0term.sh
 /usr/libexec/xenopsd-stub
@@ -93,6 +94,9 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
 /usr/lib/systemd/system/xcpng-riscv-host.service
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
+/usr/lib/systemd/system/xcpng-riscv-keep-kernels.service
+# A link in the package: presets don't enable a new unit on an update
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
 /usr/lib/systemd/system/*.service.d/riscv.conf
@@ -112,6 +116,12 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Thu Dec 24 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-5
+- Keep the older kernels when dnf autoremove runs
+  (gounthar/xcpng-riscv64-stack#474)
+- Reserve at least 16 MB for urgent allocations in a small dom0
+  (gounthar/xcpng-riscv64-stack#481)
+
 * Wed Dec 23 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-4
 - Add xcpng-riscv64-board-v100: names of the onboard network ports
   (gounthar/xcpng-riscv64-stack#443)
