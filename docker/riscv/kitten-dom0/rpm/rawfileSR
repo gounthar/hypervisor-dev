@@ -144,6 +144,36 @@ ensure_mounted() {
         mount -t tmpfs -o "size=${size:-256m},mode=0700" rawfile "$DIR" >> "$LOG" 2>&1
 }
 
+# Make a VDI record for each disk file that xapi doesn't know, e.g. after
+# dom0 was installed again and the SR was introduced with its old uuid.
+# Records without a file stay: that is for the admin to decide.
+introduce_unknown() {
+    for f in "$DIR"/*.raw; do
+        [ -s "$f" ] || continue
+        u=${f##*/}
+        u=${u%.raw}
+        printf '%s\n' "$u" | grep -qxE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || {
+            log "scan: $f is not named after a uuid, skipped"
+            continue
+        }
+        reply=""
+        xapi VDI.get_by_uuid "$(str "$SESSION")" "$(str "$u")" > /dev/null && continue
+        # Any other error says nothing about the disk
+        case "$reply" in
+        *UUID_INVALID*) ;;
+        *) return 1 ;;
+        esac
+        size=$(stat -c %s "$f")
+        xapi VDI.db_introduce "$(str "$SESSION")" "$(str "$u")" \
+            "$(str '')" "$(str 'Found by a scan of the SR')" "$(str "$SR_REF")" "$(str user)" \
+            '<value><boolean>0</boolean></value>' '<value><boolean>0</boolean></value>' \
+            '<value><struct></struct></value>' "$(str "$u")" \
+            '<value><struct></struct></value>' '<value><struct></struct></value>' \
+            '<value><boolean>1</boolean></value>' "$(str "$size")" "$(str 0)" > /dev/null || return 1
+        log "scan: introduced $f ($size bytes)"
+    done
+}
+
 case "$CMD" in
 sr_get_driver_info)
     caps=""
@@ -210,6 +240,10 @@ sr_delete)
     ;;
 sr_scan | sr_update)
     ensure_mounted || fail "cannot prepare $DIR"
+    # xapi runs a scan and the VDI calls of one SR one after the other, so a
+    # file here is never one that is just being made
+    [ "$CMD" = sr_update ] || introduce_unknown ||
+        fail "cannot introduce the disks that xapi doesn't know"
     update_sizes || fail "cannot update the SR sizes"
     ok
     ;;
