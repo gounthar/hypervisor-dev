@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -116,6 +116,11 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Fri Dec 25 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-6
+- An SR scan finds the disk files that XAPI doesn't know, e.g. after a new
+  installation (gounthar/xcpng-riscv64-stack#495)
+- Say so when the file of a deleted disk can't be removed
+
 * Thu Dec 24 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-5
 - Keep the older kernels when dnf autoremove runs
   (gounthar/xcpng-riscv64-stack#474)
