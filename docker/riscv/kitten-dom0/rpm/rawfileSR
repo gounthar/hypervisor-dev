@@ -149,8 +149,9 @@ ensure_mounted() {
 # file. xapi runs the calls of its API one after the other, but storage
 # migration creates VDIs without that. The lock ends with this process.
 lock_sr() {
-    { exec 9> "/run/rawfile-$SR_UUID.lock" && flock 9; } 2>> "$LOG" ||
-        fail "cannot lock the SR"
+    lock=/run/rawfile-$SR_UUID.lock
+    # In a subshell first: a failed redirection of exec ends the shell
+    (: > "$lock") 2>> "$LOG" && exec 9> "$lock" && flock -w 60 9 2>> "$LOG"
 }
 
 # Make a VDI record for each disk file that xapi doesn't know, e.g. after
@@ -256,7 +257,7 @@ sr_delete)
 sr_scan | sr_update)
     ensure_mounted || fail "cannot prepare $DIR"
     if [ "$CMD" = sr_scan ]; then
-        lock_sr
+        lock_sr || fail "cannot lock the SR"
         introduce_unknown
     fi
     update_sizes || fail "cannot update the SR sizes"
@@ -267,7 +268,7 @@ vdi_create)
     size=$(arg 1)
     [ -n "$VDI_UUID" ] || VDI_UUID=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$VDI_UUID.raw
-    lock_sr
+    lock_sr || fail "cannot lock the SR"
     # Sparse: tmpfs only spends RAM on blocks the guest writes
     dd if=/dev/null of="$file" bs=1 seek="$size" 2>> "$LOG" ||
         fail "cannot create $file"
@@ -312,7 +313,10 @@ vdi_clone | vdi_snapshot)
         rm -f "$file.tmp"
         fail "cannot copy $src"
     }
-    lock_sr
+    lock_sr || {
+        rm -f "$file.tmp"
+        fail "cannot lock the SR"
+    }
     { chmod 600 "$file.tmp" && mv "$file.tmp" "$file"; } 2>> "$LOG" || {
         rm -f "$file.tmp"
         fail "cannot rename $file.tmp"
