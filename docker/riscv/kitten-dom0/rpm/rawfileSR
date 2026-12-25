@@ -144,6 +144,52 @@ ensure_mounted() {
         mount -t tmpfs -o "size=${size:-256m},mode=0700" rawfile "$DIR" >> "$LOG" 2>&1
 }
 
+# Held from a new file to its VDI record, and during a scan: the scan would
+# make the record itself, and the creation would then fail and delete the
+# file. xapi runs the calls of its API one after the other, but storage
+# migration creates VDIs without that. The lock ends with this process.
+lock_sr() {
+    lock=/run/rawfile-$SR_UUID.lock
+    # In a subshell first: a failed redirection of exec ends the shell
+    (: > "$lock") 2>> "$LOG" && exec 9> "$lock" && flock -w 60 9 2>> "$LOG"
+}
+
+# Make a VDI record for each disk file that xapi doesn't know, e.g. after
+# dom0 was installed again and the SR was introduced with its old uuid.
+# Records without a file stay: that is for the admin to decide. A file that
+# xapi refuses is logged and must not hide the others.
+introduce_unknown() {
+    for f in "$DIR"/*.raw; do
+        # A link on a disk from another machine could lead anywhere in dom0
+        [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || continue
+        u=${f##*/}
+        u=${u%.raw}
+        printf '%s\n' "$u" | grep -qxE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || {
+            log "scan: $f is not named after a uuid, skipped"
+            continue
+        }
+        size=$(stat -c %s "$f")
+        [ $((size % 512)) = 0 ] || {
+            log "scan: $f is $size bytes, not whole sectors, skipped"
+            continue
+        }
+        reply=""
+        xapi VDI.get_by_uuid "$(str "$SESSION")" "$(str "$u")" > /dev/null && continue
+        # Any other error says nothing about the disk
+        case "$reply" in
+        *UUID_INVALID*) ;;
+        *) continue ;;
+        esac
+        xapi VDI.db_introduce "$(str "$SESSION")" "$(str "$u")" \
+            "$(str '')" "$(str 'Found by a scan of the SR')" "$(str "$SR_REF")" "$(str user)" \
+            '<value><boolean>0</boolean></value>' '<value><boolean>0</boolean></value>' \
+            '<value><struct></struct></value>' "$(str "$u")" \
+            '<value><struct></struct></value>' '<value><struct></struct></value>' \
+            '<value><boolean>1</boolean></value>' "$(str "$size")" "$(str 0)" > /dev/null &&
+            log "scan: introduced $f ($size bytes)"
+    done
+}
+
 case "$CMD" in
 sr_get_driver_info)
     caps=""
@@ -210,6 +256,10 @@ sr_delete)
     ;;
 sr_scan | sr_update)
     ensure_mounted || fail "cannot prepare $DIR"
+    if [ "$CMD" = sr_scan ]; then
+        lock_sr || fail "cannot lock the SR"
+        introduce_unknown
+    fi
     update_sizes || fail "cannot update the SR sizes"
     ok
     ;;
@@ -218,6 +268,7 @@ vdi_create)
     size=$(arg 1)
     [ -n "$VDI_UUID" ] || VDI_UUID=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$VDI_UUID.raw
+    lock_sr || fail "cannot lock the SR"
     # Sparse: tmpfs only spends RAM on blocks the guest writes
     dd if=/dev/null of="$file" bs=1 seek="$size" 2>> "$LOG" ||
         fail "cannot create $file"
@@ -262,6 +313,10 @@ vdi_clone | vdi_snapshot)
         rm -f "$file.tmp"
         fail "cannot copy $src"
     }
+    lock_sr || {
+        rm -f "$file.tmp"
+        fail "cannot lock the SR"
+    }
     { chmod 600 "$file.tmp" && mv "$file.tmp" "$file"; } 2>> "$LOG" || {
         rm -f "$file.tmp"
         fail "cannot rename $file.tmp"
@@ -292,7 +347,8 @@ vdi_delete)
     file=$DIR/$VDI_LOC.raw
     dev=$(loop_of "$file")
     [ -z "$dev" ] || fail "$file is still attached on $dev"
-    rm -f "$file"
+    # A file that stays would come back at the next scan
+    rm -f "$file" 2>> "$LOG" || fail "cannot delete $file"
     xapi VDI.db_forget "$(str "$SESSION")" "$(str "$VDI_REF")" >/dev/null ||
         fail "VDI.db_forget failed"
     update_sizes
