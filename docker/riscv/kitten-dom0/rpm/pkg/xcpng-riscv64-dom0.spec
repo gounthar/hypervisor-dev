@@ -4,13 +4,15 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  systemd-rpm-macros
 Requires:       xcp-networkd xenopsd-xc xapi-core vncterm
+# suspend and migration of guests
+Requires:       xcp-emu-manager
 Requires:       iproute util-linux e2fsprogs
 %{?systemd_requires}
 
@@ -116,6 +118,10 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Sat Dec 26 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-7
+- Use the real emu-manager, so that guests can be suspended and migrated
+  (gounthar/xcpng-riscv64-stack#516)
+
 * Fri Dec 25 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-6
 - An SR scan finds the disk files that XAPI doesn't know, e.g. after a new
   installation (gounthar/xcpng-riscv64-stack#495)
