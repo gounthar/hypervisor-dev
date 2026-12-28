@@ -125,12 +125,16 @@ update_sizes() {
         xapi SR.set_virtual_allocation "$(str "$SESSION")" "$(str "$SR_REF")" "$(str $alloc)" >/dev/null
 }
 
+# Not mountpoint(1): it fails on a file system that stopped after a disk
+# error, and that one must be unmounted before it can be mounted again
+mounted() { grep -qF " $DIR " /proc/mounts; }
+
 # The SR's directory: a tmpfs, a plain directory under device-config:path,
 # or the file system on device-config:device
 ensure_mounted() {
     if [ -n "$SR_DEV" ]; then
         # Never fall back to dom0's own disk or RAM when the device is gone
-        mountpoint -q "$DIR" && return 0
+        mounted && return 0
         [ -b "$SR_DEV" ] && mkdir -p "$DIR" &&
             { fs=$(blkid -o value -s TYPE "$SR_DEV"); [ "$fs" = xfs ] || fs=ext4; } &&
             mount -t "$fs" -o noatime "$SR_DEV" "$DIR" >> "$LOG" 2>&1 &&
@@ -142,7 +146,7 @@ ensure_mounted() {
         mkdir -p "$DIR" && chmod 700 "$DIR"
         return
     fi
-    mountpoint -q "$DIR" && return 0
+    mounted && return 0
     size=$(dconf size)
     mkdir -p "$DIR" &&
         mount -t tmpfs -o "size=${size:-256m},mode=0700" rawfile "$DIR" >> "$LOG" 2>&1
@@ -255,7 +259,7 @@ sr_attach)
     ;;
 sr_detach)
     # Keep a tmpfs mounted: unmounting it would throw the VDIs away
-    if [ -n "$SR_DEV" ] && mountpoint -q "$DIR"; then
+    if [ -n "$SR_DEV" ] && mounted; then
         umount "$DIR" >> "$LOG" 2>&1 || fail "$DIR is in use"
         rmdir "$DIR"
     fi
