@@ -64,7 +64,9 @@ xapi() {
     body="<?xml version=\"1.0\"?><methodCall><methodName>$method</methodName><params>"
     for p in "$@"; do body="$body<param>$p</param>"; done
     body="$body</params></methodCall>"
-    reply=$(wget -qO- --header "Content-Type: text/xml" --post-data="$body" \
+    # One try: after a lost reply, xapi may have done it already, and a second
+    # call would fail
+    reply=$(wget -qO- --tries=1 --header "Content-Type: text/xml" --post-data="$body" \
         http://127.0.0.1/) || { log "$method: HTTP error"; return 1; }
     case "$reply" in
     *'<name>Status</name><value>Success</value>'*)
@@ -156,6 +158,18 @@ lock_sr() {
     (: > "$lock") 2>> "$LOG" && exec 9> "$lock" && flock -w 60 9 2>> "$LOG"
 }
 
+# After a failed VDI.db_introduce for a new file ($1, uuid $2): succeeds if
+# xapi has the record after all. Removes the file only if xapi says that it
+# doesn't know it; with no answer the next scan can decide.
+recorded() {
+    reply=""
+    xapi VDI.get_by_uuid "$(str "$SESSION")" "$(str "$2")" > /dev/null && return 0
+    case "$reply" in
+    *UUID_INVALID*) rm -f "$1" ;;
+    esac
+    return 1
+}
+
 # Make a VDI record for each disk file that xapi doesn't know, e.g. after
 # dom0 was installed again and the SR was introduced with its old uuid.
 # Records without a file stay: that is for the admin to decide. A file that
@@ -219,14 +233,17 @@ sr_create)
         [ -z "$sig" ] || fail "$SR_DEV is not empty, run wipefs -a on it first"
         # It was empty, so clear it again if this fails: the next try would
         # refuse what this one left
-        if command -v mkfs.xfs > /dev/null; then
+        # XFS needs the kernel's module, and 300 MiB
+        if command -v mkfs.xfs > /dev/null &&
+            [ "$(blockdev --getsize64 "$SR_DEV")" -ge 314572800 ] &&
+            { grep -qw xfs /proc/filesystems || modprobe xfs 2>> "$LOG"; }; then
             set -- mkfs.xfs -q -m reflink=1
         else
             set -- mkfs.ext4 -q -m 0
         fi
         if ! "$@" "$SR_DEV" >> "$LOG" 2>&1 || ! ensure_mounted; then
             wipefs -a "$SR_DEV" >> "$LOG" 2>&1
-            fail "cannot make or mount a file system on $SR_DEV"
+            fail "cannot make or mount a file system on $SR_DEV, see $LOG"
         fi
     fi
     ensure_mounted || fail "cannot prepare $DIR"
@@ -266,6 +283,8 @@ sr_scan | sr_update)
     if [ "$CMD" = sr_scan ]; then
         lock_sr || fail "cannot lock the SR"
         introduce_unknown
+        # What a clone killed half way left. Not a new one: it may still run
+        find "$DIR" -maxdepth 1 -name '*.raw.tmp' -mmin +1440 -delete 2>> "$LOG"
     fi
     update_sizes || fail "cannot update the SR sizes"
     ok
@@ -280,13 +299,18 @@ vdi_create)
     dd if=/dev/null of="$file" bs=1 seek="$size" 2>> "$LOG" ||
         fail "cannot create $file"
     chmod 600 "$file"
+    # On the disk before xapi knows it: a power cut must not leave a record
+    # without a file
+    sync "$file" "$DIR" 2>> "$LOG" || {
+        rm -f "$file"
+        fail "cannot write $file"
+    }
     if ! ref=$(xapi VDI.db_introduce "$(str "$SESSION")" "$(str "$VDI_UUID")" \
         "$(str "$(arg 2)")" "$(str "$(arg 3)")" "$(str "$SR_REF")" "$(str user)" \
         '<value><boolean>0</boolean></value>' '<value><boolean>0</boolean></value>' \
         '<value><struct></struct></value>' "$(str "$VDI_UUID")" \
         '<value><struct></struct></value>' '<value><struct></struct></value>' \
-        '<value><boolean>1</boolean></value>' "$(str "$size")" "$(str 0)"); then
-        rm -f "$file"
+        '<value><boolean>1</boolean></value>' "$(str "$size")" "$(str 0)") && ! recorded "$file" "$VDI_UUID"; then
         fail "VDI.db_introduce failed"
     fi
     log "created $file ($size bytes) as $ref"
@@ -308,17 +332,19 @@ vdi_clone | vdi_snapshot)
     [ -f "$src" ] || fail "no file for VDI $VDI_UUID"
     new=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$new.raw
+    # With a path, this can be the disk dom0 runs from: leave 256 MiB. The
+    # tmpfs is only that big, and dom0 doesn't need the rest of it.
+    reserve=0
+    [ -z "$SR_PATH" ] || reserve=262144
+    set -- $(df -k "$DIR" | tail -n 1)
+    [ "$4" -ge "$reserve" ] || fail "less than $reserve KiB free in $DIR"
     if ! why=$(LC_ALL=C cp --reflink=always "$src" "$file.tmp" 2>&1); then
         rm -f "$file.tmp"
         dev=$(loop_of "$src")
         [ -z "$dev" ] || [ "$(cat "/sys/block/${dev#/dev/}/ro")" = 1 ] ||
             fail "$src is attached on $dev, and cannot be cloned in use: ${why##*: }"
         # Check the space first: on a directory SR, a full disk is dom0's
-        need=$(du -k "$src" | cut -f 1)
-        set -- $(df -k "$DIR" | tail -n 1)
-        # With a path, this can be the disk dom0 runs from: leave 256 MiB. The
-        # tmpfs is only that big, and dom0 doesn't need the rest of it.
-        [ -z "$SR_PATH" ] || need=$((need + 262144))
+        need=$(($(du -k "$src" | cut -f 1) + reserve))
         [ "$4" -gt "$need" ] ||
             fail "$need KiB needed, $4 KiB free in $DIR"
         cp --sparse=always "$src" "$file.tmp" 2>> "$LOG" || {
@@ -330,9 +356,11 @@ vdi_clone | vdi_snapshot)
         rm -f "$file.tmp"
         fail "cannot lock the SR"
     }
-    { chmod 600 "$file.tmp" && mv "$file.tmp" "$file"; } 2>> "$LOG" || {
-        rm -f "$file.tmp"
-        fail "cannot rename $file.tmp"
+    # On the disk before xapi knows it, as in vdi_create
+    { chmod 600 "$file.tmp" && sync "$file.tmp" && mv "$file.tmp" "$file" &&
+        sync "$DIR"; } 2>> "$LOG" || {
+        rm -f "$file.tmp" "$file"
+        fail "cannot write $file"
     }
     size=$(stat -c %s "$file")
     # xapi sets the name, description and snapshot fields afterwards
@@ -341,8 +369,7 @@ vdi_clone | vdi_snapshot)
         '<value><boolean>0</boolean></value>' '<value><boolean>0</boolean></value>' \
         '<value><struct></struct></value>' "$(str "$new")" \
         '<value><struct></struct></value>' '<value><struct></struct></value>' \
-        '<value><boolean>1</boolean></value>' "$(str "$size")" "$(str 0)"); then
-        rm -f "$file"
+        '<value><boolean>1</boolean></value>' "$(str "$size")" "$(str 0)") && ! recorded "$file" "$new"; then
         fail "VDI.db_introduce failed"
     fi
     log "$CMD: copied $src to $file ($size bytes) as $ref"
@@ -360,9 +387,13 @@ vdi_resize)
     [ -z "$dev" ] || fail "$file is attached on $dev"
     size=$(((size + 511) / 512 * 512))
     [ "$size" -ge "$old" ] || fail "cannot make a disk smaller ($old to $size bytes)"
-    truncate -s "$size" "$file" 2>> "$LOG" || fail "cannot grow $file"
+    { truncate -s "$size" "$file" && sync "$file"; } 2>> "$LOG" || fail "cannot grow $file"
+    reply=""
     xapi VDI.set_virtual_size "$(str "$SESSION")" "$(str "$VDI_REF")" "$(str "$size")" > /dev/null || {
-        truncate -s "$old" "$file" 2>> "$LOG"
+        # Only if xapi refused and no VM has it: without an answer xapi may
+        # have the new size, and a file that is too big does no harm
+        [ -z "$reply" ] || [ -n "$(loop_of "$file")" ] ||
+            truncate -s "$old" "$file" 2>> "$LOG"
         fail "VDI.set_virtual_size failed"
     }
     log "grew $file from $old to $size bytes"
@@ -380,6 +411,8 @@ vdi_delete)
     file=$DIR/$VDI_LOC.raw
     dev=$(loop_of "$file")
     [ -z "$dev" ] || fail "$file is still attached on $dev"
+    # Or a scan makes the record again
+    lock_sr || fail "cannot lock the SR"
     # A file that stays would come back at the next scan
     rm -f "$file" 2>> "$LOG" || fail "cannot delete $file"
     xapi VDI.db_forget "$(str "$SESSION")" "$(str "$VDI_REF")" >/dev/null ||

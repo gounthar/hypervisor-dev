@@ -125,6 +125,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
   running VM works and takes no extra space at first. Existing ext4 storage
   stays as it is, and there a VM must still be halted for a snapshot
 - rawfileSR: make the disk of a halted VM bigger
+- rawfileSR: a power cut or a lost answer of xapi no longer leaves a disk
+  record without its file
 
 * Sat Dec 26 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-7
 - Use the real emu-manager, so that guests can be suspended and migrated
