@@ -6,8 +6,9 @@
 # boot, as the dom0 itself is when it runs from its initrd. With
 # device-config:path, the SR is a directory under that path instead,
 # which keeps the VDIs when dom0 has a disk root (DOM0_DISK). With
-# device-config:device, the SR is an ext4 file system on that partition:
-# created with the SR, mounted while the SR is attached. That is what
+# device-config:device, the SR is a file system on that partition: created
+# with the SR, mounted while the SR is attached. XFS if dom0 has mkfs.xfs,
+# for its reflinks (instant clones, snapshots of running VMs), else ext4. That is what
 # storage-init asks for on the first boot of an installed host.
 #
 # xapi runs it as /opt/xensource/sm/rawfileSR with one argument, an
@@ -129,7 +130,8 @@ ensure_mounted() {
         # Never fall back to dom0's own disk or RAM when the device is gone
         mountpoint -q "$DIR" && return 0
         [ -b "$SR_DEV" ] && mkdir -p "$DIR" &&
-            mount -t ext4 -o noatime "$SR_DEV" "$DIR" >> "$LOG" 2>&1 &&
+            { fs=$(blkid -o value -s TYPE "$SR_DEV"); [ "$fs" = xfs ] || fs=ext4; } &&
+            mount -t "$fs" -o noatime "$SR_DEV" "$DIR" >> "$LOG" 2>&1 &&
             chmod 700 "$DIR"
         return
     fi
@@ -195,7 +197,7 @@ sr_get_driver_info)
     caps=""
     for c in SR_CREATE SR_DELETE SR_ATTACH SR_DETACH SR_SCAN SR_UPDATE \
         VDI_CREATE VDI_DELETE VDI_ATTACH VDI_DETACH VDI_ACTIVATE VDI_DEACTIVATE \
-        VDI_CLONE VDI_SNAPSHOT; do
+        VDI_CLONE VDI_SNAPSHOT VDI_RESIZE; do
         caps="$caps$(str $c)"
     done
     respond "<value><struct>$(member name "$(str rawfile)")$(member description \
@@ -206,7 +208,7 @@ sr_get_driver_info)
         configuration "<value><array><data><value><struct>$(member key "$(str size)")$(member \
         description "$(str 'tmpfs size, as for mount -o size= (default 256m)')")</struct></value><value><struct>$(member \
         key "$(str path)")$(member description "$(str 'a directory on the dom0 disk instead of a tmpfs; one subdirectory per SR, named after its uuid')")</struct></value><value><struct>$(member \
-        key "$(str device)")$(member description "$(str 'an empty partition to format as ext4 and use for the SR')")</struct></value></data></array></value>")</struct></value>"
+        key "$(str device)")$(member description "$(str 'an empty partition to format and use for the SR')")</struct></value></data></array></value>")</struct></value>"
     exit 0
     ;;
 sr_create)
@@ -217,7 +219,12 @@ sr_create)
         [ -z "$sig" ] || fail "$SR_DEV is not empty, run wipefs -a on it first"
         # It was empty, so clear it again if this fails: the next try would
         # refuse what this one left
-        if ! mkfs.ext4 -q -m 0 "$SR_DEV" >> "$LOG" 2>&1 || ! ensure_mounted; then
+        if command -v mkfs.xfs > /dev/null; then
+            set -- mkfs.xfs -q -m reflink=1
+        else
+            set -- mkfs.ext4 -q -m 0
+        fi
+        if ! "$@" "$SR_DEV" >> "$LOG" 2>&1 || ! ensure_mounted; then
             wipefs -a "$SR_DEV" >> "$LOG" 2>&1
             fail "cannot make or mount a file system on $SR_DEV"
         fi
@@ -289,30 +296,36 @@ vdi_create)
     exit 0
     ;;
 vdi_clone | vdi_snapshot)
-    # A full copy, kept sparse, so only the blocks the source holds are
-    # written. Without VDI_CLONE, xapi falls back to VDI.copy, which
+    # A reflink where the file system has them (XFS, btrfs): instant, no
+    # space, and one point in time even while a VM writes to the disk, as
+    # the kernel holds the writes back meanwhile. Else a full copy, kept
+    # sparse, so only the blocks the source holds are written; refused
+    # while the source is attached for writing, as such a copy is not
+    # consistent. Without VDI_CLONE, xapi falls back to VDI.copy, which
     # writes every block of the virtual size. A snapshot is the same
-    # copy: xapi marks it as a snapshot itself. Refused while the source
-    # is attached for writing: a copy of a disk in use is not consistent.
+    # copy: xapi marks it as a snapshot itself.
     src=$DIR/$VDI_LOC.raw
     [ -f "$src" ] || fail "no file for VDI $VDI_UUID"
-    dev=$(loop_of "$src")
-    [ -z "$dev" ] || [ "$(cat "/sys/block/${dev#/dev/}/ro")" = 1 ] ||
-        fail "$src is attached on $dev"
-    # Check the space first: on a directory SR, a full disk is dom0's
-    need=$(du -k "$src" | cut -f 1)
-    set -- $(df -k "$DIR" | tail -n 1)
-    # With a path, this can be the disk dom0 runs from: leave 256 MiB. The
-    # tmpfs is only that big, and dom0 doesn't need the rest of it.
-    [ -z "$SR_PATH" ] || need=$((need + 262144))
-    [ "$4" -gt "$need" ] ||
-        fail "$need KiB needed, $4 KiB free in $DIR"
     new=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$new.raw
-    cp --sparse=always "$src" "$file.tmp" 2>> "$LOG" || {
+    if ! why=$(LC_ALL=C cp --reflink=always "$src" "$file.tmp" 2>&1); then
         rm -f "$file.tmp"
-        fail "cannot copy $src"
-    }
+        dev=$(loop_of "$src")
+        [ -z "$dev" ] || [ "$(cat "/sys/block/${dev#/dev/}/ro")" = 1 ] ||
+            fail "$src is attached on $dev, and cannot be cloned in use: ${why##*: }"
+        # Check the space first: on a directory SR, a full disk is dom0's
+        need=$(du -k "$src" | cut -f 1)
+        set -- $(df -k "$DIR" | tail -n 1)
+        # With a path, this can be the disk dom0 runs from: leave 256 MiB. The
+        # tmpfs is only that big, and dom0 doesn't need the rest of it.
+        [ -z "$SR_PATH" ] || need=$((need + 262144))
+        [ "$4" -gt "$need" ] ||
+            fail "$need KiB needed, $4 KiB free in $DIR"
+        cp --sparse=always "$src" "$file.tmp" 2>> "$LOG" || {
+            rm -f "$file.tmp"
+            fail "cannot copy $src"
+        }
+    fi
     lock_sr || {
         rm -f "$file.tmp"
         fail "cannot lock the SR"
@@ -336,6 +349,26 @@ vdi_clone | vdi_snapshot)
     update_sizes
     respond "<value><struct>$(member uuid "$(str "$new")")$(member location \
         "$(str "$new")")</struct></value>"
+    exit 0
+    ;;
+vdi_resize)
+    # Only a disk that is not in use, and only to a bigger size
+    file=$DIR/$VDI_LOC.raw
+    size=$(arg 1)
+    old=$(stat -c %s "$file" 2>> "$LOG") || fail "no file for VDI $VDI_UUID"
+    dev=$(loop_of "$file")
+    [ -z "$dev" ] || fail "$file is attached on $dev"
+    size=$(((size + 511) / 512 * 512))
+    [ "$size" -ge "$old" ] || fail "cannot make a disk smaller ($old to $size bytes)"
+    truncate -s "$size" "$file" 2>> "$LOG" || fail "cannot grow $file"
+    xapi VDI.set_virtual_size "$(str "$SESSION")" "$(str "$VDI_REF")" "$(str "$size")" > /dev/null || {
+        truncate -s "$old" "$file" 2>> "$LOG"
+        fail "VDI.set_virtual_size failed"
+    }
+    log "grew $file from $old to $size bytes"
+    update_sizes
+    respond "<value><struct>$(member uuid "$(str "$VDI_UUID")")$(member location \
+        "$(str "$VDI_LOC")")</struct></value>"
     exit 0
     ;;
 vdi_update)
