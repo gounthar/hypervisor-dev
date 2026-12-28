@@ -67,7 +67,12 @@ xapi() {
     # One try: after a lost reply, xapi may have done it already, and a second
     # call would fail
     reply=$(wget -qO- --tries=1 --header "Content-Type: text/xml" --post-data="$body" \
-        http://127.0.0.1/) || { log "$method: HTTP error"; return 1; }
+        http://127.0.0.1/) || {
+        # Half an answer is no answer
+        reply=""
+        log "$method: HTTP error"
+        return 1
+    }
     case "$reply" in
     *'<name>Status</name><value>Success</value>'*)
         printf '%s' "$reply" |
@@ -134,7 +139,11 @@ mounted() { grep -qF " $DIR " /proc/mounts; }
 ensure_mounted() {
     if [ -n "$SR_DEV" ]; then
         # Never fall back to dom0's own disk or RAM when the device is gone
-        mounted && return 0
+        if mounted; then
+            # It can have stopped after a disk error
+            ls "$DIR" > /dev/null 2>> "$LOG"
+            return
+        fi
         [ -b "$SR_DEV" ] && mkdir -p "$DIR" &&
             { fs=$(blkid -o value -s TYPE "$SR_DEV"); [ "$fs" = xfs ] || fs=ext4; } &&
             mount -t "$fs" -o noatime "$SR_DEV" "$DIR" >> "$LOG" 2>&1 &&
@@ -356,12 +365,17 @@ vdi_clone | vdi_snapshot)
             fail "cannot copy $src"
         }
     fi
+    # On the disk before xapi knows it, as in vdi_create. This can take long
+    # after a full copy, so not under the lock
+    sync "$file.tmp" 2>> "$LOG" || {
+        rm -f "$file.tmp"
+        fail "cannot write $file"
+    }
     lock_sr || {
         rm -f "$file.tmp"
         fail "cannot lock the SR"
     }
-    # On the disk before xapi knows it, as in vdi_create
-    { chmod 600 "$file.tmp" && sync "$file.tmp" && mv "$file.tmp" "$file" &&
+    { chmod 600 "$file.tmp" && mv "$file.tmp" "$file" &&
         sync "$DIR"; } 2>> "$LOG" || {
         rm -f "$file.tmp" "$file"
         fail "cannot write $file"
