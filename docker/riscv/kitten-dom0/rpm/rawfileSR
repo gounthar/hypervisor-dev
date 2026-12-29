@@ -569,7 +569,8 @@ vdi_list_changed_blocks)
         fail "no location of VDI $(arg 1)"
     to=$(record_of "$to")
     [ -f "$from" ] || fail "no file $from"
-    [ -f "$to" ] || fail "no file $to"
+    # An emptied record would look as if nothing had changed
+    [ -s "$to" ] || fail "no file $to, or its data is gone"
     blocks=$("$CHANGED" "$from" "$to" 2>> "$LOG") ||
         fail "cannot compare $from and $to"
     respond "$(str "$blocks")"
