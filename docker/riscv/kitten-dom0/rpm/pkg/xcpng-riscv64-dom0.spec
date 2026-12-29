@@ -128,6 +128,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
   over NBD reads and sends only what changed.
   VDI.data_destroy keeps the data of a snapshot on the disk: only
   VDI.destroy deletes it
+- rawfileSR: the size of a new or grown disk is a multiple of 2 MiB. The
+  backup of a disk with data past the last whole 2 MiB could not be restored
 
 * Mon Dec 28 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-8
 - rawfileSR: new storage on a partition is XFS, so that a snapshot of a

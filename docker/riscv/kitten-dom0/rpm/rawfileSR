@@ -117,6 +117,12 @@ loop_of() {
     done
 }
 
+# A size in whole blocks of 2 MiB, as the VHD drivers do it. Backups are made of
+# such blocks: a restore writes the last one whole, also past the end of a disk
+whole_blocks() {
+    echo $((($1 + 2097151) / 2097152 * 2097152))
+}
+
 # Report the tmpfs's size and use, and the sum of the VDI sizes, to xapi
 update_sizes() {
     set -- $(df -k "$DIR" | tail -n 1)
@@ -330,7 +336,7 @@ sr_scan | sr_update)
     ;;
 vdi_create)
     ensure_mounted || fail "cannot prepare $DIR"
-    size=$(arg 1)
+    size=$(whole_blocks "$(arg 1)")
     [ -n "$VDI_UUID" ] || VDI_UUID=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$VDI_UUID.raw
     lock_sr || fail "cannot lock the SR"
@@ -442,8 +448,10 @@ vdi_resize)
     old=$(stat -c %s "$file" 2>> "$LOG") || fail "no file for VDI $VDI_UUID"
     dev=$(loop_of "$file")
     [ -z "$dev" ] || fail "$file is attached on $dev"
-    size=$(((size + 511) / 512 * 512))
     [ "$size" -ge "$old" ] || fail "cannot make a disk smaller ($old to $size bytes)"
+    size=$(whole_blocks "$size")
+    # A huge size becomes negative, and truncate would cut the disk
+    [ "$size" -ge "$old" ] || fail "cannot make a disk that big"
     { truncate -s "$size" "$file" && sync "$file"; } 2>> "$LOG" || fail "cannot grow $file"
     reply=""
     xapi VDI.set_virtual_size "$(str "$SESSION")" "$(str "$VDI_REF")" "$(str "$size")" > /dev/null || {
