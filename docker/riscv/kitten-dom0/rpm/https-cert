@@ -1,9 +1,9 @@
 #!/bin/bash
 # Give this host its own HTTPS certificate once it has a management address
-# (xcpng-riscv-https-cert.service). Without an address in the first two
-# minutes of the first start, gencert.service puts the pool's certificate in
-# its place. That one doesn't name the host, and gencert never replaces a
-# file that exists.
+# (xcpng-riscv-https-cert.service). On the first start after an installation,
+# gencert.service runs before xapi has set up the management interface, and
+# puts the pool's certificate in its place. That one doesn't name the host,
+# and gencert never replaces a file that exists.
 set -u
 ssl=/etc/xensource/xapi-ssl.pem
 pool=/etc/xensource/xapi-pool-tls.pem
@@ -14,6 +14,8 @@ uuid=$(sed -n "s/^INSTALLATION_UUID='\(.*\)'/\1/p" /etc/xensource-inventory)
 # No limit: the cable may come tomorrow
 until [ -n "$(xe host-param-get uuid="$uuid" param-name=address 2>/dev/null)" ]; do sleep 10; done
 cmp -s "$ssl" "$pool" || exit 0
+# While xapi starts, it forgets the tasks of calls that still run
+/opt/xensource/bin/xapi-wait-init-complete 600 || :
 # xapi writes the file, changes its database and makes stunnel read it again
 for _ in 1 2 3 4 5 6; do
     xe host-reset-server-certificate uuid="$uuid" && { echo "new HTTPS certificate"; exit 0; }

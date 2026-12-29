@@ -130,8 +130,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-10
 - multipath: no friendly names, as on XCP-ng 8.3 for x86. With them, an iSCSI
   storage could not be created on the Arm port
-- https-cert: a host that got its first address late now replaces the pool's
-  certificate, which gencert had put in place of its own
+- https-cert: the host makes its own HTTPS certificate once it has an address.
+  Until now, every installed host kept the pool's one, which doesn't name it
 
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-9
 - rawfileSR: changed block tracking on XFS storage, so that a delta backup
