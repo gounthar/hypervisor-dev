@@ -472,6 +472,17 @@ vdi_delete)
     lock_sr || fail "cannot lock the SR"
     # A file that stays would come back at the next scan
     rm -f "$file" "$DIR/$VDI_LOC.cbt" 2>> "$LOG" || fail "cannot delete $file"
+    # Nobody else frees the destroyed snapshots of a disk that is gone. An
+    # empty file stays for their records: with it, every block is a changed one
+    reply=""
+    xapi VDI.get_snapshots "$(str "$SESSION")" "$(str "$VDI_REF")" > /dev/null
+    for s in $(printf '%s' "$reply" | grep -oE 'OpaqueRef:[0-9a-f-]+'); do
+        loc=$(xapi VDI.get_location "$(str "$SESSION")" "$(str "$s")")
+        [ -n "$loc" ] && [ -s "$DIR/$loc.cbt" ] || continue
+        # rm first: a link must not be followed
+        rm -f "$DIR/$loc.cbt" 2>> "$LOG" && : > "$DIR/$loc.cbt" &&
+            log "freed $loc.cbt, its disk is deleted"
+    done
     xapi VDI.db_forget "$(str "$SESSION")" "$(str "$VDI_REF")" >/dev/null ||
         fail "VDI.db_forget failed"
     update_sizes
