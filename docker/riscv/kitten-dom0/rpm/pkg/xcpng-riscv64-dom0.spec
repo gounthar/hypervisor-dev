@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        9%{?dist}
+Release:        10%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -96,6 +96,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /opt/xensource/sm/rawfileSR
 %config(noreplace) /etc/xapi.conf.d/riscv.conf
 %config(noreplace) /etc/xenopsd.conf.d/riscv.conf
+%config(noreplace) /etc/multipath/conf.d/xcpng-riscv.conf
 %dir /etc/xcp-networkd.conf.d
 %config(noreplace) /etc/xcp-networkd.conf.d/riscv.conf
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
@@ -123,6 +124,10 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-10
+- multipath: no friendly names, as on XCP-ng 8.3 for x86. With them, an iSCSI
+  storage could not be created on the Arm port
+
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-9
 - rawfileSR: changed block tracking on XFS storage, so that a delta backup
   over NBD reads and sends only what changed.
