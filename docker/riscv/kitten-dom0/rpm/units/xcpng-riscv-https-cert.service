@@ -1,0 +1,9 @@
+[Unit]
+Description=RISC-V dom0: HTTPS certificate of this host, once it has an address
+Requires=xapi.service
+After=xapi.service gencert.service
+
+[Service]
+# exec and not oneshot: multi-user.target must not wait for a cable
+Type=exec
+ExecStart=/usr/libexec/xcpng-riscv/https-cert

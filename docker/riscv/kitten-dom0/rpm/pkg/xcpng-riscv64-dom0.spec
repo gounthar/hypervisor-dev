@@ -84,6 +84,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/brctl
 /usr/libexec/xcpng-riscv/host-setup
 /usr/libexec/xcpng-riscv/firstboot
+/usr/libexec/xcpng-riscv/https-cert
 /usr/libexec/xcpng-riscv/keep-kernels
 /usr/libexec/xcpng-riscv/vncterm-guest
 /usr/libexec/xcpng-riscv/dom0term.sh
@@ -102,9 +103,11 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
 /usr/lib/systemd/system/xcpng-riscv-host.service
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
+/usr/lib/systemd/system/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/xcpng-riscv-keep-kernels.service
 # A link in the package: presets don't enable a new unit on an update
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
 /usr/lib/systemd/system/*.service.d/riscv.conf
@@ -127,6 +130,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-10
 - multipath: no friendly names, as on XCP-ng 8.3 for x86. With them, an iSCSI
   storage could not be created on the Arm port
+- https-cert: a host that got its first address late now replaces the pool's
+  certificate, which gencert had put in place of its own
 
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-9
 - rawfileSR: changed block tracking on XFS storage, so that a delta backup
