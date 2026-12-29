@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        8%{?dist}
+Release:        9%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -16,6 +16,8 @@ Requires:       xcp-emu-manager
 Requires:       iproute util-linux e2fsprogs
 # New local storage is XFS, for snapshots of running VMs
 Requires:       xfsprogs
+# rawfile-changed
+Requires:       python3
 %{?systemd_requires}
 
 %description
@@ -85,6 +87,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/keep-kernels
 /usr/libexec/xcpng-riscv/vncterm-guest
 /usr/libexec/xcpng-riscv/dom0term.sh
+/usr/libexec/xcpng-riscv/rawfile-changed
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -120,6 +123,14 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-9
+- rawfileSR: changed block tracking on XFS storage, so that a delta backup
+  over NBD reads and sends only what changed.
+  VDI.data_destroy keeps the data of a snapshot on the disk: only
+  VDI.destroy deletes it
+- rawfileSR: the size of a new or grown disk is a multiple of 2 MiB. The
+  backup of a disk with data past the last whole 2 MiB could not be restored
+
 * Mon Dec 28 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-8
 - rawfileSR: new storage on a partition is XFS, so that a snapshot of a
   running VM works and takes no extra space at first. Existing ext4 storage

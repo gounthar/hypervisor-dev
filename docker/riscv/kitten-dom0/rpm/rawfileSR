@@ -20,6 +20,7 @@
 LOG=/var/log/rawfileSR.log
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 MNT=/run/sr-mount
+CHANGED=/usr/libexec/xcpng-riscv/rawfile-changed
 
 # One <member> per line, so top-level fields can be picked out by name.
 # Values arrive XML-escaped and are passed back to xapi as they are.
@@ -114,6 +115,12 @@ loop_of() {
             return 0
         fi
     done
+}
+
+# A size in whole blocks of 2 MiB, as the VHD drivers do it. Backups are made of
+# such blocks: a restore writes the last one whole, also past the end of a disk
+whole_blocks() {
+    echo $((($1 + 2097151) / 2097152 * 2097152))
 }
 
 # Report the tmpfs's size and use, and the sum of the VDI sizes, to xapi
@@ -219,6 +226,26 @@ introduce_unknown() {
     done
 }
 
+# The file for the changed blocks of a VDI: after VDI.data_destroy it has
+# another name, so that a scan can never make it a disk again
+record_of() {
+    if [ -f "$DIR/$1.cbt" ]; then echo "$DIR/$1.cbt"; else echo "$DIR/$1.raw"; fi
+}
+
+# Such a file is of no use once xapi has lost its record, e.g. after dom0 was
+# installed again
+drop_records() {
+    for f in "$DIR"/*.cbt; do
+        [ -f "$f" ] || continue
+        u=${f##*/}
+        reply=""
+        xapi VDI.get_by_uuid "$(str "$SESSION")" "$(str "${u%.cbt}")" > /dev/null && continue
+        case "$reply" in
+        *UUID_INVALID*) rm -f "$f" 2>> "$LOG" && log "scan: removed $f, xapi doesn't know it" ;;
+        esac
+    done
+}
+
 case "$CMD" in
 sr_get_driver_info)
     caps=""
@@ -227,6 +254,10 @@ sr_get_driver_info)
         VDI_CLONE VDI_SNAPSHOT VDI_RESIZE; do
         caps="$caps$(str $c)"
     done
+    # Its helper is in python, which the dom0 that runs from its initrd lacks
+    if [ -x "$CHANGED" ] && command -v python3 > /dev/null; then
+        caps="$caps$(str VDI_CONFIG_CBT)"
+    fi
     respond "<value><struct>$(member name "$(str rawfile)")$(member description \
         "$(str 'Raw files in dom0 (a tmpfs, a directory on its disk, or a partition), through loop devices and blkback')")$(member \
         vendor "$(str xcpng-riscv64)")$(member copyright "$(str GPLv2)")$(member \
@@ -280,8 +311,8 @@ sr_delete)
     for f in "$DIR"/*.raw; do
         [ -f "$f" ] && fail "SR is not empty"
     done
-    # What a clone killed half way leaves behind
-    rm -f "$DIR"/*.raw.tmp
+    # What a clone killed half way leaves behind, and destroyed snapshots
+    rm -f "$DIR"/*.raw.tmp "$DIR"/*.cbt
     if [ -n "$SR_DEV" ]; then
         umount "$DIR" >> "$LOG" 2>&1 || fail "$DIR is in use"
         wipefs -a "$SR_DEV" >> "$LOG" 2>&1 || fail "cannot clear $SR_DEV"
@@ -296,6 +327,7 @@ sr_scan | sr_update)
     if [ "$CMD" = sr_scan ]; then
         lock_sr || fail "cannot lock the SR"
         introduce_unknown
+        drop_records
         # What a clone killed half way left. Not a new one: it may still run
         find "$DIR" -maxdepth 1 -name '*.raw.tmp' -mmin +1440 -delete 2>> "$LOG"
     fi
@@ -304,7 +336,7 @@ sr_scan | sr_update)
     ;;
 vdi_create)
     ensure_mounted || fail "cannot prepare $DIR"
-    size=$(arg 1)
+    size=$(whole_blocks "$(arg 1)")
     [ -n "$VDI_UUID" ] || VDI_UUID=$(cat /proc/sys/kernel/random/uuid)
     file=$DIR/$VDI_UUID.raw
     lock_sr || fail "cannot lock the SR"
@@ -391,6 +423,19 @@ vdi_clone | vdi_snapshot)
         fail "VDI.db_introduce failed"
     fi
     log "$CMD: copied $src to $file ($size bytes) as $ref"
+    # As the stock drivers: the snapshot of a tracked disk is tracked too. If
+    # this fails, the snapshot is still good, and its next backup a full one
+    if [ "$CMD" = vdi_snapshot ]; then
+        reply=""
+        xapi VDI.get_cbt_enabled "$(str "$SESSION")" "$(str "$VDI_REF")" > /dev/null
+        case "$reply" in
+        *'<boolean>1</boolean>'*)
+            [ -n "$ref" ] || ref=$(xapi VDI.get_by_uuid "$(str "$SESSION")" "$(str "$new")")
+            xapi VDI.set_cbt_enabled "$(str "$SESSION")" "$(str "$ref")" \
+                '<value><boolean>1</boolean></value>' > /dev/null
+            ;;
+        esac
+    fi
     update_sizes
     respond "<value><struct>$(member uuid "$(str "$new")")$(member location \
         "$(str "$new")")</struct></value>"
@@ -403,8 +448,10 @@ vdi_resize)
     old=$(stat -c %s "$file" 2>> "$LOG") || fail "no file for VDI $VDI_UUID"
     dev=$(loop_of "$file")
     [ -z "$dev" ] || fail "$file is attached on $dev"
-    size=$(((size + 511) / 512 * 512))
     [ "$size" -ge "$old" ] || fail "cannot make a disk smaller ($old to $size bytes)"
+    size=$(whole_blocks "$size")
+    # A huge size becomes negative, and truncate would cut the disk
+    [ "$size" -ge "$old" ] || fail "cannot make a disk that big"
     { truncate -s "$size" "$file" && sync "$file"; } 2>> "$LOG" || fail "cannot grow $file"
     reply=""
     xapi VDI.set_virtual_size "$(str "$SESSION")" "$(str "$VDI_REF")" "$(str "$size")" > /dev/null || {
@@ -432,7 +479,18 @@ vdi_delete)
     # Or a scan makes the record again
     lock_sr || fail "cannot lock the SR"
     # A file that stays would come back at the next scan
-    rm -f "$file" 2>> "$LOG" || fail "cannot delete $file"
+    rm -f "$file" "$DIR/$VDI_LOC.cbt" 2>> "$LOG" || fail "cannot delete $file"
+    # Nobody else frees the destroyed snapshots of a disk that is gone. An
+    # empty file stays for their records: with it, every block is a changed one
+    reply=""
+    xapi VDI.get_snapshots "$(str "$SESSION")" "$(str "$VDI_REF")" > /dev/null
+    for s in $(printf '%s' "$reply" | grep -oE 'OpaqueRef:[0-9a-f-]+'); do
+        loc=$(xapi VDI.get_location "$(str "$SESSION")" "$(str "$s")")
+        [ -n "$loc" ] && [ -s "$DIR/$loc.cbt" ] || continue
+        # rm first: a link must not be followed
+        rm -f "$DIR/$loc.cbt" 2>> "$LOG" && : > "$DIR/$loc.cbt" &&
+            log "freed $loc.cbt, its disk is deleted"
+    done
     xapi VDI.db_forget "$(str "$SESSION")" "$(str "$VDI_REF")" >/dev/null ||
         fail "VDI.db_forget failed"
     update_sizes
@@ -471,6 +529,52 @@ vdi_detach)
         losetup -d "$dev" >> "$LOG" 2>&1 || fail "losetup -d $dev failed"
     fi
     ok
+    ;;
+vdi_enable_cbt)
+    # "Changed block tracking" without a record: rawfile-changed compares
+    # where the blocks of two snapshots are. That needs reflinks, so try one:
+    # a full copy shares nothing, and all its blocks would look changed
+    file=$DIR/$VDI_LOC.raw
+    [ -f "$file" ] || fail "no file for VDI $VDI_UUID"
+    tmp=$DIR/$(cat /proc/sys/kernel/random/uuid).raw.tmp
+    cp --reflink=always "$file" "$tmp" 2>> "$LOG"
+    rc=$?
+    rm -f "$tmp"
+    [ $rc = 0 ] || fail "this storage cannot track changed blocks, only a new one on XFS can"
+    ok
+    ;;
+vdi_disable_cbt)
+    ok
+    ;;
+vdi_data_destroy)
+    # xapi keeps the VDI for its record of changed blocks. Here the file is
+    # that record: without it, its blocks could be used again for new data,
+    # which would then look unchanged. So it only gets a name that is not a
+    # disk's; the data and its space are gone after VDI.destroy.
+    file=$DIR/$VDI_LOC.raw
+    if [ -f "$file" ]; then
+        dev=$(loop_of "$file")
+        [ -z "$dev" ] || fail "$file is still attached on $dev"
+        mv "$file" "$DIR/$VDI_LOC.cbt" 2>> "$LOG" || fail "cannot rename $file"
+        sync "$DIR" 2>> "$LOG"
+        log "vdi_data_destroy: $VDI_LOC.cbt stays until VDI.destroy"
+    elif [ ! -f "$DIR/$VDI_LOC.cbt" ]; then
+        fail "no file for VDI $VDI_UUID"
+    fi
+    ok
+    ;;
+vdi_list_changed_blocks)
+    from=$(record_of "$VDI_LOC")
+    to=$(xapi VDI.get_location "$(str "$SESSION")" "$(str "$(arg 1)")") && [ -n "$to" ] ||
+        fail "no location of VDI $(arg 1)"
+    to=$(record_of "$to")
+    [ -f "$from" ] || fail "no file $from"
+    # An emptied record would look as if nothing had changed
+    [ -s "$to" ] || fail "no file $to, or its data is gone"
+    blocks=$("$CHANGED" "$from" "$to" 2>> "$LOG") ||
+        fail "cannot compare $from and $to"
+    respond "$(str "$blocks")"
+    exit 0
     ;;
 vdi_activate | vdi_deactivate)
     ok

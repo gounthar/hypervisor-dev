@@ -1,0 +1,117 @@
+#!/usr/bin/python3
+"""rawfile-changed FROM TO: which 64 KiB blocks of TO are not those of FROM.
+
+Prints a bitmap in base64, one bit per block, the first block in the highest
+bit of the first byte, as xapi's VDI.list_changed_blocks returns it.
+
+rawfileSR makes a snapshot as a reflink, so the two files share their blocks
+until one of them is written, and the file system then puts the new data in
+another place. The same place on the disk is therefore the same data, and no
+record of the writes is needed. Whatever is not surely the same is reported.
+"""
+import base64
+import fcntl
+import os
+import struct
+import sys
+
+BLOCK = 65536
+FS_IOC_FIEMAP = 0xC020660B
+FLAG_SYNC = 0x1
+LAST = 0x1
+UNWRITTEN = 0x800
+# UNKNOWN, DELALLOC, ENCODED, DATA_ENCRYPTED, NOT_ALIGNED, DATA_INLINE,
+# DATA_TAIL: the place says nothing about the data
+UNSURE = 0x2 | 0x4 | 0x8 | 0x80 | 0x100 | 0x200 | 0x400
+COUNT = 4096
+HEAD = struct.Struct("=QQLLLL")
+EXTENT = struct.Struct("=QQQQQLLLL")
+
+
+def extents(fd):
+    """(start, end, place, flags) of each extent, in the order of the file.
+
+    place is the distance from the file's offset to the disk's."""
+    start = 0
+    while True:
+        buf = bytearray(HEAD.size + COUNT * EXTENT.size)
+        HEAD.pack_into(buf, 0, start, 2**64 - 1 - start, FLAG_SYNC, 0, COUNT, 0)
+        fcntl.ioctl(fd, FS_IOC_FIEMAP, buf)
+        found = HEAD.unpack_from(buf)[3]
+        flags = LAST
+        for i in range(found):
+            logical, physical, length, _, _, flags, *_ = EXTENT.unpack_from(
+                buf, HEAD.size + i * EXTENT.size
+            )
+            if logical + length <= start:
+                raise ValueError("the file system repeats an extent")
+            start = logical + length
+            yield logical, start, physical - logical, flags
+        if flags & LAST:
+            return
+
+
+def pieces(fd, size):
+    """extents(), with the holes between them as (start, end, None, 0)"""
+    at = 0
+    for start, end, place, flags in extents(fd):
+        if start >= size:
+            break
+        if start > at:
+            yield at, start, None, 0
+        yield max(start, at), min(end, size), place, flags
+        at = min(end, size)
+    if at < size:
+        yield at, size, None, 0
+
+
+def same(a, b):
+    """Do two pieces hold the same data where they overlap?"""
+    if (a[3] | b[3]) & UNSURE:
+        return False
+    return a[2] == b[2] and (a[3] ^ b[3]) & UNWRITTEN == 0
+
+
+def changed(fd_from, fd_to):
+    """The bitmap, as bytes"""
+    old, new = os.fstat(fd_from), os.fstat(fd_to)
+    if old.st_dev != new.st_dev:
+        raise ValueError("the files are on different file systems")
+    size = new.st_size
+    bits = bytearray((size + BLOCK - 1) // BLOCK)
+
+    def mark(start, end):
+        first, last = start // BLOCK, (end + BLOCK - 1) // BLOCK
+        bits[first:last] = b"\1" * (last - first)
+
+    both = min(size, old.st_size)
+    # What FROM never had
+    if size > both:
+        mark(both, size)
+    left, right = pieces(fd_from, both), pieces(fd_to, both)
+    a, b, at = next(left, None), next(right, None), 0
+    while at < both:
+        end = min(a[1], b[1])
+        if not same(a, b):
+            mark(at, end)
+        at = end
+        if a[1] == at:
+            a = next(left, None)
+        if b[1] == at:
+            b = next(right, None)
+    # Xen Orchestra reads it in steps of 32 blocks (2 MiB), also for a disk
+    # whose size is not a multiple of that
+    bits.extend(bytes(-len(bits) % 32))
+    number = int(bytes(bits).translate(bytes([48, 49]) + bytes(254)), 2) if bits else 0
+    return number.to_bytes(len(bits) // 8, "big")
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: rawfile-changed FROM TO")
+    with open(sys.argv[1], "rb") as old, open(sys.argv[2], "rb") as new:
+        print(base64.b64encode(changed(old.fileno(), new.fileno())).decode())
+
+
+if __name__ == "__main__":
+    main()
