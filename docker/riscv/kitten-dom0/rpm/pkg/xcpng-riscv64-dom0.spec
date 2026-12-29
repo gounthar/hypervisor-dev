@@ -125,9 +125,9 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %changelog
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-9
 - rawfileSR: changed block tracking on XFS storage, so that a delta backup
-  over NBD reads and sends only what changed
-  (gounthar/xcpng-riscv64-stack#524). VDI.data_destroy keeps the data of a
-  snapshot on the disk: only VDI.destroy deletes it
+  over NBD reads and sends only what changed.
+  VDI.data_destroy keeps the data of a snapshot on the disk: only
+  VDI.destroy deletes it
 
 * Mon Dec 28 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-8
 - rawfileSR: new storage on a partition is XFS, so that a snapshot of a

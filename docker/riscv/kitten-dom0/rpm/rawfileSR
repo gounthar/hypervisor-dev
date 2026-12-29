@@ -220,6 +220,26 @@ introduce_unknown() {
     done
 }
 
+# The file for the changed blocks of a VDI: after VDI.data_destroy it has
+# another name, so that a scan can never make it a disk again
+record_of() {
+    if [ -f "$DIR/$1.cbt" ]; then echo "$DIR/$1.cbt"; else echo "$DIR/$1.raw"; fi
+}
+
+# Such a file is of no use once xapi has lost its record, e.g. after dom0 was
+# installed again
+drop_records() {
+    for f in "$DIR"/*.cbt; do
+        [ -f "$f" ] || continue
+        u=${f##*/}
+        reply=""
+        xapi VDI.get_by_uuid "$(str "$SESSION")" "$(str "${u%.cbt}")" > /dev/null && continue
+        case "$reply" in
+        *UUID_INVALID*) rm -f "$f" 2>> "$LOG" && log "scan: removed $f, xapi doesn't know it" ;;
+        esac
+    done
+}
+
 case "$CMD" in
 sr_get_driver_info)
     caps=""
@@ -285,8 +305,8 @@ sr_delete)
     for f in "$DIR"/*.raw; do
         [ -f "$f" ] && fail "SR is not empty"
     done
-    # What a clone killed half way leaves behind
-    rm -f "$DIR"/*.raw.tmp
+    # What a clone killed half way leaves behind, and destroyed snapshots
+    rm -f "$DIR"/*.raw.tmp "$DIR"/*.cbt
     if [ -n "$SR_DEV" ]; then
         umount "$DIR" >> "$LOG" 2>&1 || fail "$DIR is in use"
         wipefs -a "$SR_DEV" >> "$LOG" 2>&1 || fail "cannot clear $SR_DEV"
@@ -301,6 +321,7 @@ sr_scan | sr_update)
     if [ "$CMD" = sr_scan ]; then
         lock_sr || fail "cannot lock the SR"
         introduce_unknown
+        drop_records
         # What a clone killed half way left. Not a new one: it may still run
         find "$DIR" -maxdepth 1 -name '*.raw.tmp' -mmin +1440 -delete 2>> "$LOG"
     fi
@@ -450,7 +471,7 @@ vdi_delete)
     # Or a scan makes the record again
     lock_sr || fail "cannot lock the SR"
     # A file that stays would come back at the next scan
-    rm -f "$file" 2>> "$LOG" || fail "cannot delete $file"
+    rm -f "$file" "$DIR/$VDI_LOC.cbt" 2>> "$LOG" || fail "cannot delete $file"
     xapi VDI.db_forget "$(str "$SESSION")" "$(str "$VDI_REF")" >/dev/null ||
         fail "VDI.db_forget failed"
     update_sizes
@@ -509,16 +530,25 @@ vdi_disable_cbt)
 vdi_data_destroy)
     # xapi keeps the VDI for its record of changed blocks. Here the file is
     # that record: without it, its blocks could be used again for new data,
-    # which would then look unchanged. xapi lets nobody read it any more, but
-    # the data and its space are only gone after VDI.destroy.
-    log "vdi_data_destroy: $VDI_LOC.raw stays until VDI.destroy"
+    # which would then look unchanged. So it only gets a name that is not a
+    # disk's; the data and its space are gone after VDI.destroy.
+    file=$DIR/$VDI_LOC.raw
+    if [ -f "$file" ]; then
+        dev=$(loop_of "$file")
+        [ -z "$dev" ] || fail "$file is still attached on $dev"
+        mv "$file" "$DIR/$VDI_LOC.cbt" 2>> "$LOG" || fail "cannot rename $file"
+        sync "$DIR" 2>> "$LOG"
+        log "vdi_data_destroy: $VDI_LOC.cbt stays until VDI.destroy"
+    elif [ ! -f "$DIR/$VDI_LOC.cbt" ]; then
+        fail "no file for VDI $VDI_UUID"
+    fi
     ok
     ;;
 vdi_list_changed_blocks)
-    from=$DIR/$VDI_LOC.raw
+    from=$(record_of "$VDI_LOC")
     to=$(xapi VDI.get_location "$(str "$SESSION")" "$(str "$(arg 1)")") && [ -n "$to" ] ||
         fail "no location of VDI $(arg 1)"
-    to=$DIR/$to.raw
+    to=$(record_of "$to")
     [ -f "$from" ] || fail "no file $from"
     [ -f "$to" ] || fail "no file $to"
     blocks=$("$CHANGED" "$from" "$to" 2>> "$LOG") ||
