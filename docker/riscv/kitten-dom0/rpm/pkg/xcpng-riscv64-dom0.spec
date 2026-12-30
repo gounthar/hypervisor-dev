@@ -10,7 +10,10 @@ License:        GPL-2.0-only
 ExclusiveArch:  riscv64
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  systemd-rpm-macros
-Requires:       xcp-networkd xenopsd-xc xapi-core vncterm
+Requires:       xcp-networkd xenopsd-xc vncterm
+# File and ext storage: an older xapi fails to suspend or move such a VM
+Requires:       xapi-core >= 26.4.0-0.riscv64.20261006.58
+Requires:       blktap
 # suspend and migration of guests
 Requires:       xcp-emu-manager
 Requires:       iproute util-linux e2fsprogs

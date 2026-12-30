@@ -34,6 +34,8 @@ add)
         if [ -n "$params" ]; then
             case "$params" in
             nbd:unix:*)
+                # Only tapback reads physical-device-path
+                [ "$TYPE" = vbd3 ] || fail "$params: not for a $TYPE backend"
                 pdev=${params#nbd:unix:}
                 pdev=$(readlink -f "${pdev%%:*}")
                 [ -S "$pdev" ] || fail "$params: no socket there"
@@ -41,7 +43,7 @@ add)
                 # its own. That one sees the key below only if it watches
                 # already, and it makes this socket right after that.
                 n=0
-                while [ "$TYPE" = vbd3 ] && [ ! -S "/var/run/tapback.$DOMID" ]; do
+                while [ ! -S "/var/run/tapback.$DOMID" ]; do
                     n=$((n + 1))
                     [ $n -le 300 ] || fail "tapback doesn't serve domain $DOMID"
                     sleep 0.1

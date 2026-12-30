@@ -492,7 +492,8 @@ vdi_delete)
             log "freed $loc.cbt, its disk is deleted"
     done
     xapi VDI.db_forget "$(str "$SESSION")" "$(str "$VDI_REF")" >/dev/null ||
-        fail "VDI.db_forget failed"
+        # The file is gone: with success, xapi removes the record itself
+        log "VDI.db_forget failed for $VDI_LOC, its file is deleted"
     update_sizes
     ok
     ;;
@@ -511,7 +512,7 @@ vdi_attach)
     # xenstore_data lands under the backend's sm-data/. backend-kind=vbd
     # asks xenopsd for blkback; the vbd3 key only exists so that
     # params_of_backend keeps this map as it is instead of putting
-    # backend-kind=vbd3 (tapdisk3, not here) in front of it. sr-uuid and
+    # backend-kind=vbd3 (tapdisk3, not for this storage) in front of it. sr-uuid and
     # vdi-uuid are what xcp-rrdd-iostat maps a disk to its SR and VM by.
     # mem-pool is the key stock SM writes for the SR (xentop-ng reads it).
     respond "<value><struct>$(member params "$(str "$dev")")$(member params_nbd \
