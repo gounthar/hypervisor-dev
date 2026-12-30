@@ -1,0 +1,14 @@
+# clock-stamp.timer saves the time once an hour. A restart before the
+# first good save took the date back by almost a day: save it at the end too.
+[Unit]
+Description=Stamp the time at shutdown for the next boot's clock floor
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/mkdir -p /var/lib/systemd/timesync
+ExecStop=/usr/bin/touch /var/lib/systemd/timesync/clock
+
+[Install]
+WantedBy=multi-user.target

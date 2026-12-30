@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        10%{?dist}
+Release:        11%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -89,6 +89,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/vncterm-guest
 /usr/libexec/xcpng-riscv/dom0term.sh
 /usr/libexec/xcpng-riscv/rawfile-changed
+/usr/libexec/xcpng-riscv/mgmt-route-guard
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -110,6 +111,12 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
+/usr/lib/systemd/system/clock-stamp-shutdown.service
+/usr/lib/systemd/system/multi-user.target.wants/clock-stamp-shutdown.service
+/usr/lib/systemd/system/mgmt-route-guard.service
+/usr/lib/systemd/system/mgmt-route-guard.timer
+/usr/lib/systemd/system/timers.target.wants/mgmt-route-guard.timer
+/usr/lib/tmpfiles.d/xcpng-riscv.conf
 /usr/lib/systemd/system/*.service.d/riscv.conf
 %dir /opt/xensource/packages/iso
 %dir /etc/sysconfig/network-scripts/interface-rename-data
@@ -127,6 +134,14 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Wed Dec 30 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-11
+- A timer puts the default route back when the management network has an
+  address and no route. Until now such a host could not be reached
+- The time is saved at shutdown too: without a clock chip, a restart could
+  take the date back by almost a day
+- Memory that dom0 gave up for a VM comes back soon after the VM ends, not
+  after up to an hour
+
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-10
 - multipath: no friendly names, as on XCP-ng 8.3 for x86. With them, an iSCSI
   storage could not be created on the Arm port
