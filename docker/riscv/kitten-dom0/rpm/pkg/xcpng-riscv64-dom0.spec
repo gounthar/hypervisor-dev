@@ -4,15 +4,16 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        11%{?dist}
+Release:        12%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  systemd-rpm-macros
-Requires:       xcp-networkd xenopsd-xc vncterm
+Requires:       xcp-networkd vncterm
 # File and ext storage: an older xapi fails to suspend or move such a VM
 Requires:       xapi-core >= 26.4.0-0.riscv64.20261006.58
+Requires:       xenopsd-xc >= 26.4.0-0.riscv64.20261006.58
 Requires:       blktap
 # suspend and migration of guests
 Requires:       xcp-emu-manager
@@ -152,6 +153,16 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-12
+- New storage types file and ext: a running VM whose disks are on them can move
+  to another host with its disks (experimental). rawfile stays as it is
+- Restart the host or run xe-toolstack-restart after the update: xapi reads the
+  list of storage types at its start. If you changed
+  /etc/xapi.conf.d/riscv.conf, add "file ext" to sm-plugins there yourself.
+  After going back to an older release, restart the host
+- A disk that can't be removed from xapi's list after its file is deleted is no
+  longer an error
+
 * Wed Dec 30 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-11
 - A timer puts the default route back when the management network has an
   address and no route. Until now such a host could not be reached. To run a
