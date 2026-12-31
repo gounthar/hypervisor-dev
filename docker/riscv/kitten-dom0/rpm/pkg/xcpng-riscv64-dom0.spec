@@ -116,7 +116,6 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system/mgmt-route-guard.service
 /usr/lib/systemd/system/mgmt-route-guard.timer
 /usr/lib/systemd/system/timers.target.wants/mgmt-route-guard.timer
-/usr/lib/tmpfiles.d/xcpng-riscv.conf
 /usr/lib/systemd/system/*.service.d/riscv.conf
 %dir /opt/xensource/packages/iso
 %dir /etc/sysconfig/network-scripts/interface-rename-data
@@ -139,8 +138,6 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
   address and no route. Until now such a host could not be reached
 - The time is saved at shutdown too: without a clock chip, a restart could
   take the date back by almost a day
-- Memory that dom0 gave up for a VM comes back soon after the VM ends, not
-  after up to an hour
 - What VMs print on their consoles is no longer logged in dom0, as on XCP-ng for
   x86: nothing limited these files. Old ones in /var/log/xen/console can be
   deleted
