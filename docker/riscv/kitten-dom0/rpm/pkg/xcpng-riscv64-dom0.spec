@@ -72,6 +72,7 @@ fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     systemctl start --no-block clock-stamp-shutdown.service mgmt-route-guard.timer >/dev/null 2>&1 || :
+    sysctl -q -p /usr/lib/sysctl.d/91-xcpng-riscv.conf >/dev/null 2>&1 || :
 fi
 
 %preun
@@ -110,6 +111,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %dir /etc/xcp-networkd.conf.d
 %config(noreplace) /etc/xcp-networkd.conf.d/riscv.conf
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
+/usr/lib/sysctl.d/91-xcpng-riscv.conf
 /usr/lib/systemd/system/xcpng-riscv-host.service
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
 /usr/lib/systemd/system/xcpng-riscv-https-cert.service
@@ -146,6 +148,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
   address and no route. Until now such a host could not be reached
 - The time is saved at shutdown too: without a clock chip, a restart could
   take the date back by almost a day
+- The host restarts 10 seconds after dom0 panics. Until now it stayed dead until
+  someone reset it
 - What VMs print on their consoles is no longer logged in dom0, as on XCP-ng for
   x86: nothing limited these files. Old ones in /var/log/xen/console can be
   deleted
