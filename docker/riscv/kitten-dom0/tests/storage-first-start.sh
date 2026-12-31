@@ -20,7 +20,7 @@ case "$*" in
 "sr-list name-label=Local storage type=rawfile --minimal") echo "$SRS" ;;
 "sr-list uuid="*) u=${2#uuid=}; [[ ",$SRS,$OTHER," != *",$u,"* ]] || echo "$u" ;;
 "pbd-list sr-uuid="*currently-attached=true*) u=${2#sr-uuid=sr}; [[ ",$WORKS," != *",pbd$u,"* ]] || echo "pbd$u" ;;
-"pbd-list sr-uuid="*) [ -n "$PBDS" ] && echo "$PBDS" || echo "pbd${2#sr-uuid=sr}" ;;
+"pbd-list sr-uuid="*) [ "$PBDS" != none ] || exit 0; [ -n "$PBDS" ] && echo "$PBDS" || echo "pbd${2#sr-uuid=sr}" ;;
 "vdi-list sr-uuid="*) echo "$VDIS" ;;
 "pbd-plug uuid="*) echo x >>"$TRIES"; [ "$(wc -l <"$TRIES")" -ge "$READY" ] && [[ ",$WORKS," == *",${2#uuid=},"* ]] ;;
 "pool-list --minimal") echo pool1 ;;
@@ -35,12 +35,13 @@ printf '#!/bin/bash\n' >"$T/bin/sleep"
 printf '#!/bin/bash\nshift; LIMITED=1 exec "$@"\n' >"$T/bin/timeout"
 chmod 755 "$T/bin/xe" "$T/bin/sleep" "$T/bin/timeout"
 export LOG=$T/log TRIES=$T/tries
-# run NAME before|after WANTED: the changing calls, in order, "|" between them
+# run NAME before|after WANTED: the changing calls, in order, "|" between them.
+# RC= is the exit status it must have, 0 if not given, SAYS= a word in the error
 run() {
     : >"$LOG"; : >"$TRIES"; n=$((n + 1))
     bash "$T/script" "$2" >/dev/null 2>"$T/err"; rc=$?
     got=$(paste -sd'|' "$LOG")
-    [ "$got" = "$3" ] && [ $rc = 0 ] && [ ! -s "$T/err" ] && return
+    [ "$got" = "$3" ] && [ $rc = "${RC:-0}" ] && if [ -n "${SAYS:-}" ]; then grep -q "$SAYS" "$T/err"; else [ ! -s "$T/err" ]; fi && return
     echo "BAD  $1: rc $rc, got '$got'"; cat "$T/err"; bad=$((bad + 1))
 }
 disk=$(find /dev -maxdepth 1 -type b | head -1)
@@ -66,12 +67,13 @@ WORKS="" SRS=sr1,sr2 run "two, none worked" before ""
 WORKS=pbd1 PBDS=pbd1,pbd9 run "two connections, the first works" before ""
 WORKS=pbd9 PBDS=pbd1,pbd9 run "two connections, the second works" before ""
 WORKS="" PBDS=pbd1,pbd9 run "two connections, none works" before "$forget1"
-for f in "host-list*" "sr-list*" "pbd-list*" "vdi-list*" "sr-forget*"; do WORKS="" FAIL=$f run "never worked, $f fails" before ""; done
+for f in "host-list*" "sr-list*" "pbd-list*" "vdi-list*" "sr-forget*"; do WORKS="" RC=1 FAIL=$f run "never worked, $f fails" before ""; done
+WORKS="" PBDS=none run "cut in the middle of the forget: no connection left" before "$forget1"
 WORKS="" FAIL="pbd-plug*" run "never worked, pbd-plug fails" before "$forget1"
-WORKS="" FAIL="pbd-plug*" FAILRC=124 run "no answer from pbd-plug" before ""
-WORKS="" PBDS=pbd1,pbd9 FAIL="pbd-plug uuid=pbd9" FAILRC=124 run "no answer from the second pbd-plug" before ""
-conf "$T/nothing"; WORKS="" run "disk is missing" before ""
-conf "$disk $T/nothing"; WORKS="" run "second disk is missing" before ""
+for r in 124 127 137; do WORKS="" FAIL="pbd-plug*" FAILRC=$r RC=1 run "pbd-plug ends with $r" before ""; done
+WORKS="" PBDS=pbd1,pbd9 FAIL="pbd-plug uuid=pbd9" FAILRC=124 RC=1 run "no answer from the second pbd-plug" before ""
+conf "$T/nothing"; WORKS="" RC=1 SAYS=missing run "disk is missing" before ""
+conf "$disk $T/nothing"; WORKS="" RC=1 SAYS=missing run "second disk is missing" before ""
 conf "$disk"
 
 # after
@@ -87,7 +89,8 @@ SRS="" run "no local storage" after ""
 WORKS="" run "local storage doesn't work" after ""
 SRS=sr1,sr2 WORKS=pbd1,pbd2 run "two that work" after ""
 HOSTS=host1,host2 run "nothing set, pool" after ""
-for f in "host-list*" "sr-list name*" "sr-list uuid*" "pbd-list*" "pool-list*" "pool-param-get*" "host-param-get*crash*" "host-param-get*suspend*"; do FAIL=$f run "nothing set, $f fails" after ""; done
+for f in "host-list*" "sr-list name*"; do RC=1 FAIL=$f run "nothing set, $f fails" after ""; done
+for f in "sr-list uuid*" "pbd-list*" "pool-list*" "pool-param-get*" "host-param-get*crash*" "host-param-get*suspend*"; do FAIL=$f run "nothing set, $f fails" after ""; done
 
 OTHER=there DEFAULT=there FAIL="sr-list uuid=there*" run "the first question fails: no change" after ""
 OTHER=there CRASH=there FAIL="sr-list uuid=there*" run "one question of three fails: no change" after ""
