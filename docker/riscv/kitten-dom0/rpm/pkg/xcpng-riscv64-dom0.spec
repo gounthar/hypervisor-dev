@@ -66,6 +66,14 @@ if [ $1 -eq 1 ]; then
     systemctl mask chrony-wait.service >/dev/null 2>&1 || :
 fi
 
+%posttrans
+# Units that an update brings start only at the next boot. The time would then
+# not be saved at the shutdown before it, and could go back once.
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+    systemctl start --no-block clock-stamp-shutdown.service mgmt-route-guard.timer >/dev/null 2>&1 || :
+fi
+
 %preun
 %systemd_preun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
 
