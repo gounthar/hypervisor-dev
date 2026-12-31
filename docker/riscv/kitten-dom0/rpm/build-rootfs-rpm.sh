@@ -241,8 +241,7 @@ echo xcp-ng-riscv64 >"$R/etc/hostname"
 printf '/dev/vda / ext4 defaults 0 1\n' >"$R/etc/fstab"
 
 log "units"
-# Xen's own units come with xen-tools; xenconsoled's log settings are in
-# the xenconsoled.service.d drop-in of xcpng-riscv64-dom0
+# Xen's own units come with xen-tools
 # dbus: the release package's preset disables everything it doesn't name, and
 # dbus.socket and systemd-logind then fail at boot (no dbus.service alias)
 for u in dbus-broker.service dbus.socket \

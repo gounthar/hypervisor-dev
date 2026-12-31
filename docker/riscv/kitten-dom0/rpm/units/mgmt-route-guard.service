@@ -1,0 +1,7 @@
+[Unit]
+Description=Restore dom0's default route if the management bridge lost it
+After=xapi.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/xcpng-riscv/mgmt-route-guard

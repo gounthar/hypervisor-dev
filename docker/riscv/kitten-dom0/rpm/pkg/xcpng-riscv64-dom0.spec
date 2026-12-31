@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        10%{?dist}
+Release:        11%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -69,11 +69,26 @@ if [ $1 -eq 1 ]; then
     systemctl mask chrony-wait.service >/dev/null 2>&1 || :
 fi
 
+%posttrans
+# Hosts made from our disk images have an older route guard in /etc, which
+# would win over the packaged one. Remove only that one.
+if grep -qs '^ExecStart=/usr/local/sbin/mgmt-route-guard.sh' /etc/systemd/system/mgmt-route-guard.service; then
+    rm -f /etc/systemd/system/mgmt-route-guard.service /etc/systemd/system/mgmt-route-guard.timer \
+        /etc/systemd/system/timers.target.wants/mgmt-route-guard.timer /usr/local/sbin/mgmt-route-guard.sh
+fi
+# Units that an update brings start only at the next boot. The time would then
+# not be saved at the shutdown before it, and could go back once.
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+    systemctl start --no-block clock-stamp-shutdown.service mgmt-route-guard.timer >/dev/null 2>&1 || :
+    sysctl -q -p /usr/lib/sysctl.d/91-xcpng-riscv.conf >/dev/null 2>&1 || :
+fi
+
 %preun
-%systemd_preun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+%systemd_preun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer clock-stamp-shutdown.service mgmt-route-guard.timer
 
 %postun
-%systemd_postun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+%systemd_postun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer clock-stamp-shutdown.service mgmt-route-guard.timer
 if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :; fi
 
 %post -n xcpng-riscv64-board-k3
@@ -92,6 +107,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/vncterm-guest
 /usr/libexec/xcpng-riscv/dom0term.sh
 /usr/libexec/xcpng-riscv/rawfile-changed
+/usr/libexec/xcpng-riscv/mgmt-route-guard
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -104,6 +120,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %dir /etc/xcp-networkd.conf.d
 %config(noreplace) /etc/xcp-networkd.conf.d/riscv.conf
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
+/usr/lib/sysctl.d/91-xcpng-riscv.conf
 /usr/lib/systemd/system/xcpng-riscv-host.service
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
 /usr/lib/systemd/system/xcpng-riscv-https-cert.service
@@ -113,6 +130,11 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
+/usr/lib/systemd/system/clock-stamp-shutdown.service
+/usr/lib/systemd/system/multi-user.target.wants/clock-stamp-shutdown.service
+/usr/lib/systemd/system/mgmt-route-guard.service
+/usr/lib/systemd/system/mgmt-route-guard.timer
+/usr/lib/systemd/system/timers.target.wants/mgmt-route-guard.timer
 /usr/lib/systemd/system/*.service.d/riscv.conf
 %dir /opt/xensource/packages/iso
 %dir /etc/sysconfig/network-scripts/interface-rename-data
@@ -130,6 +152,18 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Wed Dec 30 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-11
+- A timer puts the default route back when the management network has an
+  address and no route. Until now such a host could not be reached. To run a
+  host without a default route: systemctl mask --now mgmt-route-guard.timer
+- The time is saved at shutdown too: without a clock chip, a restart could
+  take the date back by almost a day
+- The host restarts 10 seconds after a panic of a running dom0. Until now it
+  stayed dead until someone reset it
+- What VMs print on their consoles is no longer logged in dom0, as on XCP-ng for
+  x86: nothing limited these files. Old ones in /var/log/xen/console can be
+  deleted
+
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-10
 - multipath: no friendly names, as on XCP-ng 8.3 for x86. With them, an iSCSI
   storage could not be created on the Arm port
