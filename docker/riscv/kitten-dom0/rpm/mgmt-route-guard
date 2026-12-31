@@ -2,16 +2,17 @@
 # mgmt-route-guard: put dom0's default route back when the management
 # bridge has an IPv4 address and the kernel has no default route at all.
 #
-# Why: on 3 of 25 V100 boots the management port's link flapped during the DHCP window, dhclient never got
-# an ACK, and dom0 ended up with an address on the bridge but no default
-# route. xapi still had the gateway. Adding it by hand fixed ssh at once.
+# Why: on 3 of 25 V100 boots the management port's link flapped during the
+# DHCP window, dhclient never got an ACK, and dom0 ended up with an address on
+# the bridge but no default route. xapi still had the gateway. Adding it by
+# hand fixed ssh at once.
 #
 # Run by mgmt-route-guard.timer every 30 s. It only ever adds a route:
 # - any default route already present (dhclient's or someone's): do nothing;
 # - no address on the bridge: do nothing, dhclient has not configured it;
 # - another interface of this host carries the default route in xapi
-#   (other-config:defaultroute=true): do nothing, even if that one has no
-#   IP address of its own, where xapi would use the management interface;
+#   (other-config:defaultroute=true): do nothing, even if that one has
+#   IP configuration mode None, where xapi would use the management interface;
 # - xapi not answering or no gateway recorded: log and try next time.
 # It uses the gateway xapi has recorded. With DHCP that can be an old one, if
 # the newest lease named no router.
@@ -90,6 +91,7 @@ fi
 
 if "$IP" -4 route add default via "$gw" dev "$bridge" 2>/dev/null; then
   log "added missing default route via $gw dev $bridge"
+  rm -f "$LAST"
 else
   log_once "default route missing; 'ip route add default via $gw dev $bridge' failed"
 fi
