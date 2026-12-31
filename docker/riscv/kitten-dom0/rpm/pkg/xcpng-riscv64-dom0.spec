@@ -141,6 +141,9 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
   take the date back by almost a day
 - Memory that dom0 gave up for a VM comes back soon after the VM ends, not
   after up to an hour
+- What VMs print on their consoles is no longer logged in dom0, as on XCP-ng for
+  x86: nothing limited these files. Old ones in /var/log/xen/console can be
+  deleted
 
 * Tue Dec 29 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-10
 - multipath: no friendly names, as on XCP-ng 8.3 for x86. With them, an iSCSI
