@@ -5,7 +5,8 @@
 # keys xenopsd waits for (Hotplug.wait_for_plug) and blkback reads
 # (hotplug-status). xenopsd runs it itself (run_hotplug_scripts) with
 # add or remove as $1 and XENBUS_PATH=backend/vbd/<domid>/<devid>.
-# The nbd branch of the original is left out: no tapdisk/qemu here.
+# A disk behind tapdisk comes as nbd:unix:SOCKET:exportname=NAME: tapback
+# wants the path of that socket in physical-device-path.
 ACTION=$1
 log() { echo "block-riscv: $*" >> /var/log/block-riscv.log; }
 
@@ -31,11 +32,31 @@ add)
             fail "no params in xenstore"
         # An empty CD drive has no params: nothing to hand to blkback
         if [ -n "$params" ]; then
-            params=$(readlink -f "$params" || echo "$params")
-            [ -b "$params" ] || fail "$params is not a block device"
-            pdev=$(stat -c %t:%T "$params") || fail "stat $params failed"
-            if ! xenstore-exists "$XENBUS_PATH/physical-device" 2>/dev/null; then
-                xenstore-write "$XENBUS_PATH/physical-device" "$pdev"
+            case "$params" in
+            nbd:unix:*)
+                # Only tapback reads physical-device-path
+                [ "$TYPE" = vbd3 ] || fail "$params: not for a $TYPE backend"
+                pdev=${params#nbd:unix:}
+                pdev=$(readlink -f "${pdev%%:*}")
+                [ -S "$pdev" ] || fail "$params: no socket there"
+                # For the first disk of a domain, tapback starts a process of
+                # its own. That one sees the key below only if it watches
+                # already, and it makes this socket right after that.
+                n=0
+                while [ ! -S "/var/run/tapback.$DOMID" ]; do
+                    n=$((n + 1))
+                    [ $n -le 300 ] || fail "tapback doesn't serve domain $DOMID"
+                    sleep 0.1
+                done
+                key=physical-device-path ;;
+            *)
+                params=$(readlink -f "$params" || echo "$params")
+                [ -b "$params" ] || fail "$params is not a block device"
+                pdev=$(stat -c %t:%T "$params") || fail "stat $params failed"
+                key=physical-device ;;
+            esac
+            if ! xenstore-exists "$XENBUS_PATH/$key" 2>/dev/null; then
+                xenstore-write "$XENBUS_PATH/$key" "$pdev"
             fi
             log "$XENBUS_PATH: $params is $pdev"
         fi
