@@ -1,0 +1,84 @@
+#!/usr/bin/bash
+# A power cut during the very first start can leave the local storage half
+# made, and storage-init then skips it at every later start: it only looks
+# for a record named "Local storage". Called around storage-init, so only
+# until that has finished once.
+#   before: forget a local storage that was recorded but never usable, so
+#           that storage-init makes it again
+#   after:  make the local storage the default one, and the one for
+#           suspended VMs and crash dumps, where none is set
+# Only for a new host that is alone. An upgrade runs storage-init again, and
+# there, or in a pool, the storages belong to somebody. All questions come
+# before the first change, and one without an answer ends the script.
+set -u
+export PATH=$PATH:/opt/xensource/bin
+data=/etc/firstboot.d/data
+[ -e "$data/default-storage.conf" ] || exit 0
+UPGRADE=false
+# shellcheck source=/dev/null
+[ ! -r "$data/host.conf" ] || . "$data/host.conf"
+[ "$UPGRADE" != true ] || exit 0
+# shellcheck source=/dev/null
+. "$data/default-storage.conf"
+# shellcheck source=/dev/null
+. /etc/xensource-inventory
+host=$INSTALLATION_UUID
+ask() { timeout 60 xe "$@"; }
+
+[ "$(ask host-list --minimal)" = "$host" ] || exit 0
+sr=$(ask sr-list name-label="Local storage" type="$TYPE" --minimal) || exit 0
+# None yet, or several, which storage-init doesn't make
+[[ -n $sr && $sr != *,* ]] || exit 0
+
+# plugs PBD: its driver may not be ready at once, so more than one try
+plugs() {
+    for i in 1 2 3 4 5; do
+        ask pbd-plug uuid="$1" && return 0
+        [ "$i" = 5 ] || sleep 5
+    done
+    return 1
+}
+
+# exists UUID: prints it if there is a storage with it
+exists() { ask sr-list uuid="$1" --minimal; }
+
+case ${1:-} in
+before)
+    # Without its disk nothing can be said about a storage
+    for p in ${PARTITIONS//,/ }; do [ -b "$p" ] || exit 0; done
+    pbds=$(ask pbd-list sr-uuid="$sr" --minimal) || exit 0
+    vdis=$(ask vdi-list sr-uuid="$sr" --minimal) || exit 0
+    [ -z "$vdis" ] || exit 0
+    for pbd in ${pbds//,/ }; do plugs "$pbd" && exit 0; done
+    echo "Local storage $sr was never finished, making it again"
+    for pbd in ${pbds//,/ }; do ask pbd-destroy uuid="$pbd" || exit 0; done
+    ask sr-forget uuid="$sr"
+    ;;
+after)
+    pool=$(ask pool-list --minimal) && [ -n "$pool" ] || exit 0
+    default=$(ask pool-param-get uuid="$pool" param-name=default-SR) || exit 0
+    crash=$(ask host-param-get uuid="$host" param-name=crash-dump-sr-uuid) || exit 0
+    suspend=$(ask host-param-get uuid="$host" param-name=suspend-image-sr-uuid) || exit 0
+    has_default=$(exists "$default") || exit 0
+    has_crash=$(exists "$crash") || exit 0
+    has_suspend=$(exists "$suspend") || exit 0
+    # Never a storage that doesn't work
+    pbd=$(ask pbd-list sr-uuid="$sr" currently-attached=true --minimal) || exit 0
+    [ -n "$pbd" ] || exit 0
+    changed=
+    if [ -z "$has_default" ]; then
+        echo "No default storage, using $sr"
+        ask pool-param-set uuid="$pool" default-SR="$sr" && changed=1
+    fi
+    if [ -z "$has_crash" ]; then
+        ask host-param-set uuid="$host" crash-dump-sr-uuid="$sr" && changed=1
+    fi
+    if [ -z "$has_suspend" ]; then
+        ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed=1
+    fi
+    # storage-init has just marked itself as done: write it down at once
+    [ -z "$changed" ] || ask pool-sync-database
+    ;;
+*) echo "usage: $0 before|after" >&2; exit 2 ;;
+esac
+exit 0

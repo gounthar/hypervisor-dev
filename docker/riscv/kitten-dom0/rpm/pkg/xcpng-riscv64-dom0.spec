@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        12%{?dist}
+Release:        13%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -109,6 +109,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/dom0term.sh
 /usr/libexec/xcpng-riscv/rawfile-changed
 /usr/libexec/xcpng-riscv/mgmt-route-guard
+/usr/libexec/xcpng-riscv/storage-first-start
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -153,6 +154,12 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-13
+- A power cut during the first start could leave a new host without a default
+  storage, or with a local storage that never works. In most cases the next
+  start now finishes the job. This is for new hosts. On one that already has
+  no default storage, set it once by hand, and the one for suspended VMs too
+
 * Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-12
 - New storage types file and ext: a running VM whose disks are on them can move
   to another host with its disks (experimental). rawfile stays as it is

@@ -1,0 +1,103 @@
+#!/bin/bash
+# storage-first-start.sh: exercise rpm/storage-first-start against a stub `xe`.
+# The stub answers from env vars, fails for the commands that match FAIL, and
+# records the calls that change something.
+set -u
+D=$(dirname "$(realpath "$0")"); T=$(mktemp -d); bad=0 n=0
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/data" "$T/bin"
+echo "INSTALLATION_UUID='host1'" >"$T/inventory"
+# The script under test (or SCRIPT=), with its paths moved here
+sed -e "s#^data=.*#data=$T/data#; s#/etc/xensource-inventory#$T/inventory#" \
+    -e "s#^export PATH=.*#export PATH=$T/bin:\$PATH#" "${SCRIPT:-$D/../rpm/storage-first-start}" >"$T/script"
+cat >"$T/bin/xe" <<'X'
+#!/bin/bash
+[ -n "${LIMITED:-}" ] || { echo "xe without a time limit: $*" >&2; exit 3; }
+[ -z "$FAIL" ] || [[ "$*" != $FAIL ]] || exit 1
+case "$*" in
+"host-list --minimal") echo "$HOSTS" ;;
+"sr-list name-label=Local storage type=rawfile --minimal") echo "$SRS" ;;
+"sr-list uuid="*) u=${2#uuid=}; [[ ",$SRS,$OTHER," != *",$u,"* ]] || echo "$u" ;;
+"pbd-list sr-uuid="*currently-attached=true*) u=${2#sr-uuid=sr}; [[ ",$WORKS," != *",pbd$u,"* ]] || echo "pbd$u" ;;
+"pbd-list sr-uuid="*) [ -n "$PBDS" ] && echo "$PBDS" || echo "pbd${2#sr-uuid=sr}" ;;
+"vdi-list sr-uuid="*) echo "$VDIS" ;;
+"pbd-plug uuid="*) echo x >>"$TRIES"; [ "$(wc -l <"$TRIES")" -ge "$READY" ] && [[ ",$WORKS," == *",${2#uuid=},"* ]] ;;
+"pool-list --minimal") echo pool1 ;;
+"pool-param-get uuid=pool1 param-name=default-SR") echo "$DEFAULT" ;;
+"host-param-get uuid=host1 param-name=crash-dump-sr-uuid") echo "$CRASH" ;;
+"host-param-get uuid=host1 param-name=suspend-image-sr-uuid") echo "$SUSPEND" ;;
+"pbd-destroy "* | "sr-forget "* | "pool-param-set "* | "host-param-set "* | pool-sync-database) echo "$*" >>"$LOG" ;;
+*) echo "unexpected xe $*" >&2; exit 2 ;;
+esac
+X
+printf '#!/bin/bash\n' >"$T/bin/sleep"
+printf '#!/bin/bash\nshift; LIMITED=1 exec "$@"\n' >"$T/bin/timeout"
+chmod 755 "$T/bin/xe" "$T/bin/sleep" "$T/bin/timeout"
+export LOG=$T/log TRIES=$T/tries
+# run NAME before|after WANTED: the changing calls, in order, "|" between them
+run() {
+    : >"$LOG"; : >"$TRIES"; n=$((n + 1))
+    bash "$T/script" "$2" >/dev/null 2>"$T/err"; rc=$?
+    got=$(paste -sd'|' "$LOG")
+    [ "$got" = "$3" ] && [ $rc = 0 ] && [ ! -s "$T/err" ] && return
+    echo "BAD  $1: rc $rc, got '$got'"; cat "$T/err"; bad=$((bad + 1))
+}
+disk=$(find /dev -maxdepth 1 -type b | head -1)
+[ -n "$disk" ] || { echo "no block device to name"; exit 2; }
+conf() { echo "TYPE='rawfile' PARTITIONS='$1'" >"$T/data/default-storage.conf"; }
+conf "$disk"
+none="<not in database>"
+forget1="pbd-destroy uuid=pbd1|sr-forget uuid=sr1"
+d="pool-param-set uuid=pool1 default-SR" c="host-param-set uuid=host1 crash-dump-sr-uuid" s="host-param-set uuid=host1 suspend-image-sr-uuid"
+all="$d=sr1|$c=sr1|$s=sr1|pool-sync-database"
+export HOSTS=host1 SRS=sr1 OTHER="" PBDS="" VDIS="" WORKS=pbd1 READY=1 FAIL="" DEFAULT=$none CRASH=$none SUSPEND=$none
+
+# before
+SRS="" run "nothing recorded yet" before ""
+run "storage works" before ""
+READY=4 run "driver ready at the fourth try" before ""
+WORKS="" run "never worked" before "$forget1"
+WORKS="" VDIS=vdi1 run "doesn't work, has a disk" before ""
+WORKS="" HOSTS=host1,host2 run "doesn't work, pool" before ""
+WORKS="" HOSTS=host2 run "doesn't work, another host" before ""
+SRS=sr1,sr2 run "two, the second never worked" before ""
+WORKS="" SRS=sr1,sr2 run "two, none worked" before ""
+WORKS=pbd1 PBDS=pbd1,pbd9 run "two connections, the first works" before ""
+WORKS=pbd9 PBDS=pbd1,pbd9 run "two connections, the second works" before ""
+WORKS="" PBDS=pbd1,pbd9 run "two connections, none works" before "pbd-destroy uuid=pbd1|pbd-destroy uuid=pbd9|sr-forget uuid=sr1"
+for f in "host-list*" "sr-list*" "pbd-list*" "vdi-list*" "pbd-destroy*"; do WORKS="" FAIL=$f run "never worked, $f fails" before ""; done
+WORKS="" FAIL="sr-forget*" run "never worked, sr-forget fails" before "pbd-destroy uuid=pbd1"
+conf "$T/nothing"; WORKS="" run "disk is missing" before ""
+conf "$disk $T/nothing"; WORKS="" run "second disk is missing" before ""
+conf "$disk"
+
+# after
+run "nothing set" after "$all"
+DEFAULT="" CRASH="" SUSPEND="" run "nothing set, empty" after "$all"
+DEFAULT=gone CRASH=gone SUSPEND=gone run "set to storages that don't exist" after "$all"
+DEFAULT=sr1 CRASH=sr1 SUSPEND=sr1 run "all set" after ""
+OTHER=nfs DEFAULT=nfs CRASH=nfs SUSPEND=nfs run "all set to another storage" after ""
+DEFAULT=sr1 run "cut after the default" after "$c=sr1|$s=sr1|pool-sync-database"
+DEFAULT=sr1 CRASH=sr1 run "cut after the crash dumps" after "$s=sr1|pool-sync-database"
+CRASH=sr1 SUSPEND=sr1 run "only the default missing" after "$d=sr1|pool-sync-database"
+SRS="" run "no local storage" after ""
+WORKS="" run "local storage doesn't work" after ""
+SRS=sr1,sr2 WORKS=pbd1,pbd2 run "two that work" after ""
+HOSTS=host1,host2 run "nothing set, pool" after ""
+for f in "host-list*" "sr-list name*" "sr-list uuid*" "pbd-list*" "pool-list*" "pool-param-get*" "host-param-get*crash*" "host-param-get*suspend*"; do FAIL=$f run "nothing set, $f fails" after ""; done
+
+OTHER=there DEFAULT=there FAIL="sr-list uuid=there*" run "the first question fails: no change" after ""
+OTHER=there CRASH=there FAIL="sr-list uuid=there*" run "one question of three fails: no change" after ""
+SUSPEND=there OTHER=there FAIL="sr-list uuid=there*" run "the last question fails: no change" after ""
+
+# both
+echo UPGRADE=true >"$T/data/host.conf"
+WORKS="" run "never worked, upgrade" before ""
+run "nothing set, upgrade" after ""
+echo UPGRADE=false >"$T/data/host.conf"
+WORKS="" run "never worked, host.conf without upgrade" before "$forget1"
+rm "$T/data/host.conf" "$T/data/default-storage.conf"
+WORKS="" run "no local storage wanted" before ""
+run "no local storage wanted" after ""
+echo "$((n - bad)) of $n cases right"
+[ $bad = 0 ]
