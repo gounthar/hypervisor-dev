@@ -30,10 +30,12 @@ sr=$(ask sr-list name-label="Local storage" type="$TYPE" --minimal) || exit 0
 # None yet, or several, which storage-init doesn't make
 [[ -n $sr && $sr != *,* ]] || exit 0
 
-# plugs PBD: its driver may not be ready at once, so more than one try
+# plugs PBD: its driver may not be ready at once, so more than one try. No
+# answer in time (124) says nothing about the storage.
 plugs() {
     for i in 1 2 3 4 5; do
         ask pbd-plug uuid="$1" && return 0
+        [ $? != 124 ] || exit 0
         [ "$i" = 5 ] || sleep 5
     done
     return 1
@@ -51,7 +53,8 @@ before)
     [ -z "$vdis" ] || exit 0
     for pbd in ${pbds//,/ }; do plugs "$pbd" && exit 0; done
     echo "Local storage $sr was never finished, making it again"
-    for pbd in ${pbds//,/ }; do ask pbd-destroy uuid="$pbd" || exit 0; done
+    # Removes its connections too. Doing that first could leave a storage
+    # without any, which nothing repairs.
     ask sr-forget uuid="$sr"
     ;;
 after)

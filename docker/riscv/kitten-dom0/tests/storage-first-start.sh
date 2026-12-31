@@ -1,6 +1,7 @@
 #!/bin/bash
 # storage-first-start.sh: exercise rpm/storage-first-start against a stub `xe`.
-# The stub answers from env vars, fails for the commands that match FAIL, and
+# The stub answers from env vars, fails for the commands that match FAIL (with
+# the status FAILRC, 124 is no answer in time), and
 # records the calls that change something.
 set -u
 D=$(dirname "$(realpath "$0")"); T=$(mktemp -d); bad=0 n=0
@@ -13,7 +14,7 @@ sed -e "s#^data=.*#data=$T/data#; s#/etc/xensource-inventory#$T/inventory#" \
 cat >"$T/bin/xe" <<'X'
 #!/bin/bash
 [ -n "${LIMITED:-}" ] || { echo "xe without a time limit: $*" >&2; exit 3; }
-[ -z "$FAIL" ] || [[ "$*" != $FAIL ]] || exit 1
+[ -z "$FAIL" ] || [[ "$*" != $FAIL ]] || exit "${FAILRC:-1}"
 case "$*" in
 "host-list --minimal") echo "$HOSTS" ;;
 "sr-list name-label=Local storage type=rawfile --minimal") echo "$SRS" ;;
@@ -47,7 +48,7 @@ disk=$(find /dev -maxdepth 1 -type b | head -1)
 conf() { echo "TYPE='rawfile' PARTITIONS='$1'" >"$T/data/default-storage.conf"; }
 conf "$disk"
 none="<not in database>"
-forget1="pbd-destroy uuid=pbd1|sr-forget uuid=sr1"
+forget1="sr-forget uuid=sr1"
 d="pool-param-set uuid=pool1 default-SR" c="host-param-set uuid=host1 crash-dump-sr-uuid" s="host-param-set uuid=host1 suspend-image-sr-uuid"
 all="$d=sr1|$c=sr1|$s=sr1|pool-sync-database"
 export HOSTS=host1 SRS=sr1 OTHER="" PBDS="" VDIS="" WORKS=pbd1 READY=1 FAIL="" DEFAULT=$none CRASH=$none SUSPEND=$none
@@ -64,9 +65,11 @@ SRS=sr1,sr2 run "two, the second never worked" before ""
 WORKS="" SRS=sr1,sr2 run "two, none worked" before ""
 WORKS=pbd1 PBDS=pbd1,pbd9 run "two connections, the first works" before ""
 WORKS=pbd9 PBDS=pbd1,pbd9 run "two connections, the second works" before ""
-WORKS="" PBDS=pbd1,pbd9 run "two connections, none works" before "pbd-destroy uuid=pbd1|pbd-destroy uuid=pbd9|sr-forget uuid=sr1"
-for f in "host-list*" "sr-list*" "pbd-list*" "vdi-list*" "pbd-destroy*"; do WORKS="" FAIL=$f run "never worked, $f fails" before ""; done
-WORKS="" FAIL="sr-forget*" run "never worked, sr-forget fails" before "pbd-destroy uuid=pbd1"
+WORKS="" PBDS=pbd1,pbd9 run "two connections, none works" before "$forget1"
+for f in "host-list*" "sr-list*" "pbd-list*" "vdi-list*" "sr-forget*"; do WORKS="" FAIL=$f run "never worked, $f fails" before ""; done
+WORKS="" FAIL="pbd-plug*" run "never worked, pbd-plug fails" before "$forget1"
+WORKS="" FAIL="pbd-plug*" FAILRC=124 run "no answer from pbd-plug" before ""
+WORKS="" PBDS=pbd1,pbd9 FAIL="pbd-plug uuid=pbd9" FAILRC=124 run "no answer from the second pbd-plug" before ""
 conf "$T/nothing"; WORKS="" run "disk is missing" before ""
 conf "$disk $T/nothing"; WORKS="" run "second disk is missing" before ""
 conf "$disk"
