@@ -67,6 +67,12 @@ if [ $1 -eq 1 ]; then
 fi
 
 %posttrans
+# Hosts made from our disk images have an older route guard in /etc, which
+# would win over the packaged one. Remove only that one.
+if grep -qs '^ExecStart=/usr/local/sbin/mgmt-route-guard.sh' /etc/systemd/system/mgmt-route-guard.service; then
+    rm -f /etc/systemd/system/mgmt-route-guard.service /etc/systemd/system/mgmt-route-guard.timer \
+        /etc/systemd/system/timers.target.wants/mgmt-route-guard.timer /usr/local/sbin/mgmt-route-guard.sh
+fi
 # Units that an update brings start only at the next boot. The time would then
 # not be saved at the shutdown before it, and could go back once.
 if [ -d /run/systemd/system ]; then
@@ -76,10 +82,10 @@ if [ -d /run/systemd/system ]; then
 fi
 
 %preun
-%systemd_preun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+%systemd_preun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer clock-stamp-shutdown.service mgmt-route-guard.timer
 
 %postun
-%systemd_postun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer
+%systemd_postun xcpng-riscv-host.service xcpng-riscv-firstboot.service clock-stamp.timer clock-stamp-shutdown.service mgmt-route-guard.timer
 if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :; fi
 
 %post -n xcpng-riscv64-board-k3
@@ -145,11 +151,12 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %changelog
 * Wed Dec 30 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-11
 - A timer puts the default route back when the management network has an
-  address and no route. Until now such a host could not be reached
+  address and no route. Until now such a host could not be reached. To run a
+  host without a default route: systemctl mask --now mgmt-route-guard.timer
 - The time is saved at shutdown too: without a clock chip, a restart could
   take the date back by almost a day
-- The host restarts 10 seconds after dom0 panics. Until now it stayed dead until
-  someone reset it
+- The host restarts 10 seconds after a panic of a running dom0. Until now it
+  stayed dead until someone reset it
 - What VMs print on their consoles is no longer logged in dom0, as on XCP-ng for
   x86: nothing limited these files. Old ones in /var/log/xen/console can be
   deleted

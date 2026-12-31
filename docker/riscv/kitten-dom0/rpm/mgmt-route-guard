@@ -9,30 +9,60 @@
 # Run by mgmt-route-guard.timer every 30 s. It only ever adds a route:
 # - any default route already present (dhclient's or someone's): do nothing;
 # - no address on the bridge: do nothing, dhclient has not configured it;
+# - another interface of this host carries the default route in xapi
+#   (other-config:defaultroute=true): do nothing;
 # - xapi not answering or no gateway recorded: log and try next time.
+# It uses the gateway xapi has recorded. With DHCP that can be an old one, if
+# the newest lease named no router.
 # When dhclient later gets its lease it runs `ip route replace default`,
 # which takes over the route this script added.
 #
-# XE and IP override the commands, for tests.
+# To keep a host without a default route on purpose:
+#   systemctl mask --now mgmt-route-guard.timer
+#
+# XE, IP, INVENTORY and LAST override the commands and files, for tests.
 set -u
 
 XE="${XE:-xe}"
 IP="${IP:-ip}"
+INVENTORY="${INVENTORY:-/etc/xensource-inventory}"
+LAST="${LAST:-/run/mgmt-route-guard.last}"
 TAG=mgmt-route-guard
 
-log() { logger -t "$TAG" -- "$*" 2>/dev/null || echo "$TAG: $*" >&2; }
+# The same message only once: a network without a gateway is a valid set-up
+log() {
+  [ "$*" = "$(cat "$LAST" 2>/dev/null)" ] && return
+  echo "$*" 2>/dev/null >"$LAST"
+  logger -t "$TAG" -- "$*" 2>/dev/null || echo "$TAG: $*" >&2
+}
 
 xe_q() { timeout 20 "$XE" "$@" 2>/dev/null; }
 
 # A default route of any kind means there is nothing to repair.
 if [ -n "$("$IP" -4 route show default 2>/dev/null)" ]; then
+  rm -f "$LAST"
+  exit 0
+fi
+# Without any address there is nothing to route, so don't ask xapi.
+[ -n "$("$IP" -4 -o addr show scope global 2>/dev/null)" ] || exit 0
+
+# In a pool, xapi knows the interfaces of every host: ask for ours only.
+host=$(sed -n "s/^INSTALLATION_UUID='\(.*\)'/\1/p" "$INVENTORY" 2>/dev/null)
+if [ -z "$host" ]; then
+  log "no default route; no host UUID in $INVENTORY, not acting"
   exit 0
 fi
 
-pif=$(xe_q pif-list management=true params=uuid --minimal)
+pif=$(xe_q pif-list host-uuid="$host" management=true params=uuid --minimal)
 pif=${pif%%,*}
 if [ -z "$pif" ]; then
   log "no default route; no management PIF from xapi yet"
+  exit 0
+fi
+
+other=$(xe_q pif-list host-uuid="$host" other-config:defaultroute=true params=uuid --minimal)
+if [ -n "$other" ] && [ "$other" != "$pif" ]; then
+  log "no default route; another interface should carry it, not acting"
   exit 0
 fi
 
