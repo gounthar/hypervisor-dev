@@ -10,7 +10,8 @@
 # - any default route already present (dhclient's or someone's): do nothing;
 # - no address on the bridge: do nothing, dhclient has not configured it;
 # - another interface of this host carries the default route in xapi
-#   (other-config:defaultroute=true): do nothing;
+#   (other-config:defaultroute=true): do nothing, even if that one has no
+#   IP address of its own, where xapi would use the management interface;
 # - xapi not answering or no gateway recorded: log and try next time.
 # It uses the gateway xapi has recorded. With DHCP that can be an old one, if
 # the newest lease named no router.
@@ -29,11 +30,14 @@ INVENTORY="${INVENTORY:-/etc/xensource-inventory}"
 LAST="${LAST:-/run/mgmt-route-guard.last}"
 TAG=mgmt-route-guard
 
-# The same message only once: a network without a gateway is a valid set-up
-log() {
+log() { logger -t "$TAG" -- "$*" 2>/dev/null || echo "$TAG: $*" >&2; }
+
+# The same reason for not acting only once: a network without a gateway is a
+# valid set-up. Repairs are always logged.
+log_once() {
   [ "$*" = "$(cat "$LAST" 2>/dev/null)" ] && return
   echo "$*" 2>/dev/null >"$LAST"
-  logger -t "$TAG" -- "$*" 2>/dev/null || echo "$TAG: $*" >&2
+  log "$*"
 }
 
 xe_q() { timeout 20 "$XE" "$@" 2>/dev/null; }
@@ -49,20 +53,23 @@ fi
 # In a pool, xapi knows the interfaces of every host: ask for ours only.
 host=$(sed -n "s/^INSTALLATION_UUID='\(.*\)'/\1/p" "$INVENTORY" 2>/dev/null)
 if [ -z "$host" ]; then
-  log "no default route; no host UUID in $INVENTORY, not acting"
+  log_once "no default route; no host UUID in $INVENTORY, not acting"
   exit 0
 fi
 
 pif=$(xe_q pif-list host-uuid="$host" management=true params=uuid --minimal)
 pif=${pif%%,*}
 if [ -z "$pif" ]; then
-  log "no default route; no management PIF from xapi yet"
+  log_once "no default route; no management PIF from xapi yet"
   exit 0
 fi
 
-other=$(xe_q pif-list host-uuid="$host" other-config:defaultroute=true params=uuid --minimal)
+other=$(xe_q pif-list host-uuid="$host" other-config:defaultroute=true params=uuid --minimal) || {
+  log_once "no default route; no answer from xapi"
+  exit 0
+}
 if [ -n "$other" ] && [ "$other" != "$pif" ]; then
-  log "no default route; another interface should carry it, not acting"
+  log_once "no default route; another interface should carry it, not acting"
   exit 0
 fi
 
@@ -72,7 +79,7 @@ bridge=""
 [ -n "$net" ] && bridge=$(xe_q network-param-get uuid="$net" param-name=bridge)
 
 if [ -z "$gw" ] || [ -z "$bridge" ]; then
-  log "no default route; xapi gives gateway='$gw' bridge='$bridge', not acting"
+  log_once "no default route; xapi gives gateway='$gw' bridge='$bridge', not acting"
   exit 0
 fi
 
@@ -84,6 +91,6 @@ fi
 if "$IP" -4 route add default via "$gw" dev "$bridge" 2>/dev/null; then
   log "added missing default route via $gw dev $bridge"
 else
-  log "default route missing; 'ip route add default via $gw dev $bridge' failed"
+  log_once "default route missing; 'ip route add default via $gw dev $bridge' failed"
 fi
 exit 0
