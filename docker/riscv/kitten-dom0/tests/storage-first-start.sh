@@ -64,7 +64,7 @@ SRS="" run "nothing recorded yet" before ""
 run "storage works" before ""
 READY=4 run "driver ready at the fourth try" before ""
 READY=5 run "driver ready at the fifth try" before ""
-[ "$(paste -sd, "$SLEPT")" = 5,5,5,5 ] || { echo "BAD  waits between the tries: $(paste -sd, "$SLEPT")"; bad=$((bad + 1)); }
+n=$((n + 1)); [ "$(paste -sd, "$SLEPT")" = 5,5,5,5 ] || { echo "BAD  waits between the tries: $(paste -sd, "$SLEPT")"; bad=$((bad + 1)); }
 WORKS="" run "never worked" before "$forget1"
 WORKS="" AWAY=1 RC=1 SAYS="xe host-list" run "xapi goes away while pbd-plug runs" before ""
 WORKS="" VDIS=vdi1 run "doesn't work, has a disk" before ""
@@ -85,7 +85,9 @@ VDIS=vdi1 WORKS="" run "disk has another name, storage has a disk of a VM" befor
 run "disk has another name, storage works" before ""
 conf "$T/script"; WORKS="" RC=1 SAYS=missing run "disk is a plain file" before ""
 conf "$disk,$T/nothing"; WORKS="" RC=1 SAYS=missing run "second disk is missing" before ""
-conf "$disk,$disk"; WORKS="" run "two disks, never worked" before "$forget1"
+conf "$disk,$disk"; WORKS="" run "two disks with a comma, never worked" before "$forget1"
+# As host-installer writes them
+conf "$disk $disk"; WORKS="" run "two disks with a space, never worked" before "$forget1"
 conf "$disk"
 
 # after
