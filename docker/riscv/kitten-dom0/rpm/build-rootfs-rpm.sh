@@ -197,11 +197,23 @@ done
 # Same for the accounts of xenopsd (qemu, qemu_base, swtpm_base) and xcp-rrdd
 # (group rrdmetrics): replay their %pre, so the uids stay the packages' own.
 # pygrub-wrapper drops to qemu_base's uid and crashes without it.
-for p in xenopsd xcp-rrdd; do
+# The dom0 package needs nfs-utils from 1.0.0-13 on, and that one rpcbind,
+# which doesn't start without its account (rpc). Older sets have neither.
+accounts=("passwd qemu" "passwd qemu_base" "passwd swtpm_base" "group rrdmetrics")
+replay=(xenopsd xcp-rrdd)
+if grep -qx rpcbind /tmp/noscripts; then
+  replay+=(rpcbind)
+  accounts+=("passwd rpc")
+fi
+if grep -qx nfs-utils /tmp/noscripts; then
+  replay+=(nfs-utils)
+  accounts+=("passwd rpcuser")
+fi
+for p in "${replay[@]}"; do
   pre=$(rpm --root "$R" -q --qf '%{PREIN}' "$p")
   chroot "$R" /bin/sh -c "$pre"
 done
-for a in "passwd qemu" "passwd qemu_base" "passwd swtpm_base" "group rrdmetrics"; do
+for a in "${accounts[@]}"; do
   # shellcheck disable=SC2086 # two words on purpose: database and name
   chroot "$R" getent $a >/dev/null || { echo "missing account: $a" >&2; exit 1; }
 done
