@@ -112,6 +112,12 @@ done
 mark; FAIL="pool-param-set*" MARK=1 run "the default fails: again" after "$c=sr1|$s=sr1|pool-sync-database"
 mark; FAIL="host-param-set*suspend*" MARK=1 run "the last one fails: again" after "$d=sr1|$c=sr1|pool-sync-database"
 mark; FAIL="pool-sync-database" MARK=1 run "not written down: again" after "$d=sr1|$c=sr1|$s=sr1"
+echo default >"$T/mark"; CRASH=sr1 MARK=0 run "cleared since it was made: stays cleared" after "$s=sr1|pool-sync-database"
+printf 'default\ncrash\n' >"$T/mark"; FAIL="host-param-set*suspend*" MARK=1 run "two cleared, the third fails: again" after ""
+mark; FAIL="host-param-set*suspend*" MARK=1 run "two made, both written in the mark" after "$d=sr1|$c=sr1|pool-sync-database"
+n=$((n + 1)); [ "$(cat "$T/mark")" = "default
+crash" ] || { echo "BAD  the mark's text"; bad=$((bad + 1)); }
+mark; OTHER=nfs DEFAULT=nfs MARK=0 run "another default by now: done, no change" after ""
 mark; WORKS="" MARK=1 run "storage doesn't work: again" after ""
 mark; HOSTS=host1,host2 MARK=0 run "in a pool now: done" after ""
 mark; SRS="" MARK=0 run "no local storage: done" after ""

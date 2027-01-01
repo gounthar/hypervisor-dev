@@ -14,7 +14,8 @@
 # the half made storage and never run again.
 # storage-init marks itself as done before "after" has run. So "before" leaves
 # a mark of ours, and "after" runs at each start until that mark is gone. Hosts
-# that are past their first start never get it.
+# whose storage-init is done don't get it. It holds the settings that are made,
+# so that one an admin has cleared since then stays cleared.
 set -u
 export PATH=$PATH:/opt/xensource/bin
 data=/etc/firstboot.d/data
@@ -99,18 +100,25 @@ after)
     # Never a storage that doesn't work
     pbd=$(ask pbd-list sr-uuid="$sr" currently-attached=true --minimal) || exit 0
     [ -n "$pbd" ] || exit 0
+    # An admin chose another default storage: the rest is theirs, too
+    [ -z "$has_default" ] || [ "$default" = "$sr" ] || finish
+    made() { grep -qx "$1" "$mark" 2>/dev/null; }
     changed='' failed=''
-    if [ -z "$has_default" ]; then
+    if [ -z "$has_default" ] && ! made default; then
         echo "No default storage, using $sr"
-        ask pool-param-set uuid="$pool" default-SR="$sr" && changed=1 || failed=1
+        ask pool-param-set uuid="$pool" default-SR="$sr" && changed="$changed default" || failed=1
     fi
-    if [ -z "$has_crash" ]; then
-        ask host-param-set uuid="$host" crash-dump-sr-uuid="$sr" && changed=1 || failed=1
+    if [ -z "$has_crash" ] && ! made crash; then
+        ask host-param-set uuid="$host" crash-dump-sr-uuid="$sr" && changed="$changed crash" || failed=1
     fi
-    if [ -z "$has_suspend" ]; then
-        ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed=1 || failed=1
+    if [ -z "$has_suspend" ] && ! made suspend; then
+        ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed="$changed suspend" || failed=1
     fi
-    [ -z "$changed" ] || ask pool-sync-database || failed=1
+    if [ -n "$changed" ]; then
+        # shellcheck disable=SC2086 # one word per line
+        if ! ask pool-sync-database; then failed=1
+        elif [ -e "$mark" ]; then printf '%s\n' $changed >>"$mark"; sync "$mark"; fi
+    fi
     [ -n "$failed" ] || finish
     ;;
 *) echo "usage: $0 before|after" >&2; exit 2 ;;
