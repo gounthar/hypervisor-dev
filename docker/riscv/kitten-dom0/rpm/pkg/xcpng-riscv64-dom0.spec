@@ -162,8 +162,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 - Save the SMBIOS tables that xen-efi-loader 1.0.0-10 puts in the device tree,
   so that XAPI and xsconsole can show the BIOS and the system's name
 - New hosts: if the default storage couldn't be set in the first start, each
-  later start tries again until it has worked. An admin's own storage that is
-  also called Local storage is never forgotten
+  later start tries again until it has worked. An admin's own storage on
+  another disk that is also called Local storage is not forgotten
 
 * Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-13
 - A power cut during the first start could leave a new host without a default

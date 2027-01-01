@@ -117,6 +117,9 @@ printf 'default\ncrash\n' >"$T/mark"; FAIL="host-param-set*suspend*" MARK=1 run 
 mark; FAIL="host-param-set*suspend*" MARK=1 run "two made, both written in the mark" after "$d=sr1|$c=sr1|pool-sync-database"
 n=$((n + 1)); [ "$(cat "$T/mark")" = "default
 crash" ] || { echo "BAD  the mark's text"; bad=$((bad + 1)); }
+mark; DEFAULT=sr1 FAIL="host-param-set*crash*" MARK=1 run "storage-init made the first, the second fails" after "$s=sr1|pool-sync-database"
+n=$((n + 1)); [ "$(sort "$T/mark" | paste -sd, )" = default,suspend ] || { echo "BAD  the mark after storage-init's own default: $(paste -sd, "$T/mark")"; bad=$((bad + 1)); }
+SUSPEND=sr1 MARK=0 run "then the default is cleared: stays cleared" after "$c=sr1|pool-sync-database"
 mark; OTHER=nfs DEFAULT=nfs MARK=0 run "another default by now: done, no change" after ""
 mark; WORKS="" MARK=1 run "storage doesn't work: again" after ""
 mark; HOSTS=host1,host2 MARK=0 run "in a pool now: done" after ""

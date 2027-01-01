@@ -14,8 +14,8 @@
 # the half made storage and never run again.
 # storage-init marks itself as done before "after" has run. So "before" leaves
 # a mark of ours, and "after" runs at each start until that mark is gone. Hosts
-# whose storage-init is done don't get it. It holds the settings that are made,
-# so that one an admin has cleared since then stays cleared.
+# whose storage-init is done don't get it. It holds the settings that "after"
+# has made or found, so that one an admin clears later stays cleared.
 set -u
 export PATH=$PATH:/opt/xensource/bin
 data=/etc/firstboot.d/data
@@ -103,6 +103,14 @@ after)
     # An admin chose another default storage: the rest is theirs, too
     [ -z "$has_default" ] || [ "$default" = "$sr" ] || finish
     made() { grep -qx "$1" "$mark" 2>/dev/null; }
+    # note WORD...: it is set, no later start sets it again
+    note() {
+        [ -e "$mark" ] || return 0
+        for w; do made "$w" || echo "$w" >>"$mark"; done
+        sync "$mark"
+    }
+    # storage-init sets them, too, and can be cut between two of them
+    note ${has_default:+default} ${has_crash:+crash} ${has_suspend:+suspend}
     changed='' failed=''
     if [ -z "$has_default" ] && ! made default; then
         echo "No default storage, using $sr"
@@ -115,9 +123,8 @@ after)
         ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed="$changed suspend" || failed=1
     fi
     if [ -n "$changed" ]; then
-        # shellcheck disable=SC2086 # one word per line
-        if ! ask pool-sync-database; then failed=1
-        elif [ -e "$mark" ]; then printf '%s\n' $changed >>"$mark"; sync "$mark"; fi
+        # shellcheck disable=SC2086 # several words
+        if ask pool-sync-database; then note $changed; else failed=1; fi
     fi
     [ -n "$failed" ] || finish
     ;;
