@@ -12,14 +12,23 @@
 # before the first change. If one gets no answer, "before" fails, and with it
 # storage-init: it runs again at the next start. If it went on, it would skip
 # the half made storage and never run again.
+# storage-init marks itself as done before "after" has run. So "before" leaves
+# a mark of ours, and "after" runs at each start until that mark is gone. Hosts
+# that are past their first start never get it.
 set -u
 export PATH=$PATH:/opt/xensource/bin
 data=/etc/firstboot.d/data
-[ -e "$data/default-storage.conf" ] || exit 0
+mark=/var/lib/misc/storage-first-start
+# finish: no later start has anything to do here
+finish() {
+    [ ! -e "$mark" ] || { rm -f "$mark"; sync "${mark%/*}"; }
+    exit 0
+}
+[ -e "$data/default-storage.conf" ] || finish
 UPGRADE=false
 # shellcheck source=/dev/null
 [ ! -r "$data/host.conf" ] || . "$data/host.conf"
-[ "$UPGRADE" != true ] || exit 0
+[ "$UPGRADE" != true ] || finish
 # shellcheck source=/dev/null
 . "$data/default-storage.conf"
 # shellcheck source=/dev/null
@@ -34,10 +43,13 @@ ask() {
 }
 
 hosts=$(ask host-list --minimal) || exit 1
-[ "$hosts" = "$host" ] || exit 0
+[ "$hosts" = "$host" ] || finish
+[ "${1:-}" != before ] || { : >"$mark" && sync "$mark" "${mark%/*}"; } || exit 1
 sr=$(ask sr-list name-label="Local storage" type="$TYPE" --minimal) || exit 1
-# None yet, or several, which storage-init doesn't make
-[[ -n $sr && $sr != *,* ]] || exit 0
+# Several: storage-init doesn't make those
+[[ $sr != *,* ]] || finish
+# None: storage-init is about to make it, or had nothing to make
+[ -n "$sr" ] || { [ "${1:-}" = before ] && exit 0; finish; }
 
 # plugs PBD: its driver may not be ready at once, so more than one try. No
 # answer in time (124) or an xe that didn't run says nothing about the storage,
@@ -60,7 +72,14 @@ before)
     pbds=$(ask pbd-list sr-uuid="$sr" --minimal) || exit 1
     vdis=$(ask vdi-list sr-uuid="$sr" --minimal) || exit 1
     [ -z "$vdis" ] || exit 0
+    # As storage-init writes it. With another disk it is somebody else's.
+    disks=${PARTITIONS// /,}
+    ours=$(ask pbd-list sr-uuid="$sr" device-config:device="$disks" --minimal) || exit 1
     for pbd in ${pbds//,/ }; do plugs "$pbd" && exit 0; done
+    if [ -n "$pbds" ] && [ "$pbds" != "$ours" ]; then
+        echo "Local storage $sr isn't on $disks, leaving it alone" >&2
+        finish
+    fi
     # Without its disk it may only be away, not half made: try again later
     for p in ${PARTITIONS//,/ }; do
         [ -b "$p" ] || { echo "Local storage $sr: $p is missing" >&2; exit 1; }
@@ -80,19 +99,19 @@ after)
     # Never a storage that doesn't work
     pbd=$(ask pbd-list sr-uuid="$sr" currently-attached=true --minimal) || exit 0
     [ -n "$pbd" ] || exit 0
-    changed=
+    changed='' failed=''
     if [ -z "$has_default" ]; then
         echo "No default storage, using $sr"
-        ask pool-param-set uuid="$pool" default-SR="$sr" && changed=1
+        ask pool-param-set uuid="$pool" default-SR="$sr" && changed=1 || failed=1
     fi
     if [ -z "$has_crash" ]; then
-        ask host-param-set uuid="$host" crash-dump-sr-uuid="$sr" && changed=1
+        ask host-param-set uuid="$host" crash-dump-sr-uuid="$sr" && changed=1 || failed=1
     fi
     if [ -z "$has_suspend" ]; then
-        ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed=1
+        ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed=1 || failed=1
     fi
-    # storage-init has just marked itself as done: write it down at once
-    [ -z "$changed" ] || ask pool-sync-database
+    [ -z "$changed" ] || ask pool-sync-database || failed=1
+    [ -n "$failed" ] || finish
     ;;
 *) echo "usage: $0 before|after" >&2; exit 2 ;;
 esac

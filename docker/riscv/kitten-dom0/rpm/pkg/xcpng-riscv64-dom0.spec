@@ -127,11 +127,19 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
 /usr/lib/systemd/system/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/xcpng-riscv-keep-kernels.service
+<<<<<<< HEAD
 /usr/lib/systemd/system/xcpng-riscv-smbios.service
 # A link in the package: presets don't enable a new unit on an update
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-smbios.service
+=======
+/usr/lib/systemd/system/xcpng-riscv-storage-defaults.service
+# A link in the package: presets don't enable a new unit on an update
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-storage-defaults.service
+>>>>>>> fix/storage-first-start-retry
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
 /usr/lib/systemd/system/clock-stamp-shutdown.service
@@ -159,6 +167,9 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 * Fri Jan 01 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-14
 - Save the SMBIOS tables that xen-efi-loader 1.0.0-10 puts in the device tree,
   so that XAPI and xsconsole can show the BIOS and the system's name
+- New hosts: if the default storage couldn't be set in the first start, each
+  later start tries again until it has worked. An admin's own storage that is
+  also called Local storage is never forgotten
 
 * Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-13
 - A power cut during the first start could leave a new host without a default
