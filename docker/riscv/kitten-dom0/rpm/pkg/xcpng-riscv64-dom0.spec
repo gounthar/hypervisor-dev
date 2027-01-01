@@ -127,9 +127,11 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
 /usr/lib/systemd/system/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/xcpng-riscv-keep-kernels.service
+/usr/lib/systemd/system/xcpng-riscv-storage-defaults.service
 # A link in the package: presets don't enable a new unit on an update
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-storage-defaults.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
 /usr/lib/systemd/system/clock-stamp-shutdown.service

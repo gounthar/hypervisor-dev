@@ -1,0 +1,12 @@
+[Unit]
+# storage-init runs until it has finished once, and so does what follows it. If
+# the default storage couldn't be set then, set it now: see the script.
+Description=Set the default storage that the first start left unset
+Requires=xapi.service xapi-init-complete.target
+After=xapi.service xapi-init-complete.target storage-init.service
+ConditionPathExists=/var/lib/misc/storage-first-start
+ConditionPathExists=/var/lib/misc/ran-storage-init
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/xcpng-riscv/storage-first-start after
