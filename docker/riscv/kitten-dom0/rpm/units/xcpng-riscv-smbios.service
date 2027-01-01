@@ -1,0 +1,14 @@
+[Unit]
+# Xen gives dom0 no EFI tables, so there is no /sys/firmware/dmi. The boot
+# loader puts the SMBIOS tables in the device tree instead. They go into a file
+# because dmidecode can't read the property itself: its size reads as 0. Only
+# root may read either, as the tables can hold serial numbers.
+Description=Save the SMBIOS tables from the device tree for dmidecode
+ConditionPathExists=/sys/firmware/devicetree/base/smbios/security-dmi
+ConditionPathExists=!/sys/firmware/dmi/tables/DMI
+Before=xapi.service xsconsole.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/install -m 600 /sys/firmware/devicetree/base/smbios/security-dmi /run/smbios.bin
