@@ -109,8 +109,6 @@ after)
         for w; do made "$w" || echo "$w" >>"$mark"; done
         sync "$mark"
     }
-    # storage-init sets them, too, and can be cut between two of them
-    note ${has_default:+default} ${has_crash:+crash} ${has_suspend:+suspend}
     changed='' failed=''
     if [ -z "$has_default" ] && ! made default; then
         echo "No default storage, using $sr"
@@ -122,9 +120,13 @@ after)
     if [ -z "$has_suspend" ] && ! made suspend; then
         ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed="$changed suspend" || failed=1
     fi
-    if [ -n "$changed" ]; then
+    # With the mark also when nothing changed: the last run may have failed here.
+    # Also note what storage-init has set, it can be cut between two of them
+    if [ -n "$changed" ] || [ -e "$mark" ]; then
         # shellcheck disable=SC2086 # several words
-        if ask pool-sync-database; then note $changed; else failed=1; fi
+        if ask pool-sync-database; then
+            note ${has_default:+default} ${has_crash:+crash} ${has_suspend:+suspend} $changed
+        else failed=1; fi
     fi
     [ -n "$failed" ] || finish
     ;;

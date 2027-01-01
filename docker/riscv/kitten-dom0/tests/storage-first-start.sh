@@ -104,7 +104,9 @@ WORKS="" HOSTS=host1,host2 MARK=0 run "pool, our mark goes" before ""
 # after
 mark() { : >"$T/mark"; }
 mark; MARK=0 run "nothing set, then done" after "$all"
-mark; DEFAULT=sr1 CRASH=sr1 SUSPEND=sr1 MARK=0 run "all set, done" after ""
+mark; DEFAULT=sr1 CRASH=sr1 SUSPEND=sr1 MARK=0 run "all set: written down, done" after "pool-sync-database"
+mark; DEFAULT=sr1 CRASH=sr1 SUSPEND=sr1 FAIL="pool-sync-database" MARK=1 run "all set, still not written down: again" after ""
+n=$((n + 1)); [ ! -s "$T/mark" ] || { echo "BAD  noted before it was written down"; bad=$((bad + 1)); }
 for f in "sr-list*" "pbd-list*" "pool-list*" "pool-param-get*" "host-param-get*suspend*"; do
     rc=0; [ "$f" != "sr-list*" ] || rc=1
     mark; RC=$rc FAIL=$f MARK=1 run "$f fails: again at the next start" after ""
@@ -113,7 +115,7 @@ mark; FAIL="pool-param-set*" MARK=1 run "the default fails: again" after "$c=sr1
 mark; FAIL="host-param-set*suspend*" MARK=1 run "the last one fails: again" after "$d=sr1|$c=sr1|pool-sync-database"
 mark; FAIL="pool-sync-database" MARK=1 run "not written down: again" after "$d=sr1|$c=sr1|$s=sr1"
 echo default >"$T/mark"; CRASH=sr1 MARK=0 run "cleared since it was made: stays cleared" after "$s=sr1|pool-sync-database"
-printf 'default\ncrash\n' >"$T/mark"; FAIL="host-param-set*suspend*" MARK=1 run "two cleared, the third fails: again" after ""
+printf 'default\ncrash\n' >"$T/mark"; FAIL="host-param-set*suspend*" MARK=1 run "two cleared, the third fails: again" after "pool-sync-database"
 mark; FAIL="host-param-set*suspend*" MARK=1 run "two made, both written in the mark" after "$d=sr1|$c=sr1|pool-sync-database"
 n=$((n + 1)); [ "$(cat "$T/mark")" = "default
 crash" ] || { echo "BAD  the mark's text"; bad=$((bad + 1)); }
