@@ -1,0 +1,135 @@
+#!/usr/bin/bash
+# A power cut during the very first start can leave the local storage half
+# made, and storage-init then skips it at every later start: it only looks
+# for a record named "Local storage". Called around storage-init, so only
+# until that has finished once.
+#   before: forget a local storage that was recorded but never usable, so
+#           that storage-init makes it again
+#   after:  make the local storage the default one, and the one for
+#           suspended VMs and crash dumps, where none is set
+# Only for a new host that is alone. An upgrade runs storage-init again, and
+# there, or in a pool, the storages belong to somebody. All questions come
+# before the first change. If one gets no answer, "before" fails, and with it
+# storage-init: it runs again at the next start. If it went on, it would skip
+# the half made storage and never run again.
+# storage-init marks itself as done before "after" has run. So "before" leaves
+# a mark of ours, and "after" runs at each start until that mark is gone. Hosts
+# whose storage-init is done don't get it. It holds the settings that "after"
+# has made or found, so that one an admin clears later stays cleared.
+set -u
+export PATH=$PATH:/opt/xensource/bin
+data=/etc/firstboot.d/data
+mark=/var/lib/misc/storage-first-start
+# finish: no later start has anything to do here
+finish() {
+    [ ! -e "$mark" ] || { rm -f "$mark"; sync "${mark%/*}"; }
+    exit 0
+}
+[ -e "$data/default-storage.conf" ] || finish
+UPGRADE=false
+# shellcheck source=/dev/null
+[ ! -r "$data/host.conf" ] || . "$data/host.conf"
+[ "$UPGRADE" != true ] || finish
+# shellcheck source=/dev/null
+. "$data/default-storage.conf"
+# shellcheck source=/dev/null
+. /etc/xensource-inventory
+host=$INSTALLATION_UUID
+# ask COMMAND...: a question that fails is named in the log
+ask() {
+    local rc=0
+    timeout 60 xe "$@" || rc=$?
+    [ $rc = 0 ] || echo "xe $1 ended with status $rc" >&2
+    return $rc
+}
+
+hosts=$(ask host-list --minimal) || exit 1
+[ "$hosts" = "$host" ] || finish
+[ "${1:-}" != before ] || { : >"$mark" && sync "$mark" "${mark%/*}"; } || exit 1
+sr=$(ask sr-list name-label="Local storage" type="$TYPE" --minimal) || exit 1
+# Several: storage-init doesn't make those
+[[ $sr != *,* ]] || finish
+# None: storage-init is about to make it, or had nothing to make
+[ -n "$sr" ] || { [ "${1:-}" = before ] && exit 0; finish; }
+
+# plugs PBD: its driver may not be ready at once, so more than one try. No
+# answer in time (124) or an xe that didn't run says nothing about the storage,
+# and neither does a failure while xapi is away: xe ends with 1 then too.
+plugs() {
+    for i in 1 2 3 4 5; do
+        ask pbd-plug uuid="$1" && return 0
+        [ $? -lt 124 ] || exit 1
+        ask host-list --minimal >/dev/null || exit 1
+        [ "$i" = 5 ] || sleep 5
+    done
+    return 1
+}
+
+# exists UUID: prints it if there is a storage with it
+exists() { ask sr-list uuid="$1" --minimal; }
+
+case ${1:-} in
+before)
+    pbds=$(ask pbd-list sr-uuid="$sr" --minimal) || exit 1
+    vdis=$(ask vdi-list sr-uuid="$sr" --minimal) || exit 1
+    [ -z "$vdis" ] || exit 0
+    # As storage-init writes it. With another disk it is somebody else's.
+    disks=${PARTITIONS// /,}
+    ours=$(ask pbd-list sr-uuid="$sr" device-config:device="$disks" --minimal) || exit 1
+    for pbd in ${pbds//,/ }; do plugs "$pbd" && exit 0; done
+    if [ -n "$pbds" ] && [ "$pbds" != "$ours" ]; then
+        echo "Local storage $sr isn't on $disks, leaving it alone" >&2
+        finish
+    fi
+    # Without its disk it may only be away, not half made: try again later
+    for p in ${PARTITIONS//,/ }; do
+        [ -b "$p" ] || { echo "Local storage $sr: $p is missing" >&2; exit 1; }
+    done
+    echo "Local storage $sr was never finished, making it again"
+    # Removes its connections too
+    ask sr-forget uuid="$sr" || exit 1
+    ;;
+after)
+    pool=$(ask pool-list --minimal) && [ -n "$pool" ] || exit 0
+    default=$(ask pool-param-get uuid="$pool" param-name=default-SR) || exit 0
+    crash=$(ask host-param-get uuid="$host" param-name=crash-dump-sr-uuid) || exit 0
+    suspend=$(ask host-param-get uuid="$host" param-name=suspend-image-sr-uuid) || exit 0
+    has_default=$(exists "$default") || exit 0
+    has_crash=$(exists "$crash") || exit 0
+    has_suspend=$(exists "$suspend") || exit 0
+    # Never a storage that doesn't work
+    pbd=$(ask pbd-list sr-uuid="$sr" currently-attached=true --minimal) || exit 0
+    [ -n "$pbd" ] || exit 0
+    # An admin chose another default storage: the rest is theirs, too
+    [ -z "$has_default" ] || [ "$default" = "$sr" ] || finish
+    made() { grep -qx "$1" "$mark" 2>/dev/null; }
+    # note WORD...: it is set, no later start sets it again
+    note() {
+        [ -e "$mark" ] || return 0
+        for w; do made "$w" || echo "$w" >>"$mark"; done
+        sync "$mark"
+    }
+    changed='' failed=''
+    if [ -z "$has_default" ] && ! made default; then
+        echo "No default storage, using $sr"
+        ask pool-param-set uuid="$pool" default-SR="$sr" && changed="$changed default" || failed=1
+    fi
+    if [ -z "$has_crash" ] && ! made crash; then
+        ask host-param-set uuid="$host" crash-dump-sr-uuid="$sr" && changed="$changed crash" || failed=1
+    fi
+    if [ -z "$has_suspend" ] && ! made suspend; then
+        ask host-param-set uuid="$host" suspend-image-sr-uuid="$sr" && changed="$changed suspend" || failed=1
+    fi
+    # With the mark also when nothing changed: the last run may have failed here.
+    # Also note what storage-init has set, it can be cut between two of them
+    if [ -n "$changed" ] || [ -e "$mark" ]; then
+        # shellcheck disable=SC2086 # several words
+        if ask pool-sync-database; then
+            note ${has_default:+default} ${has_crash:+crash} ${has_suspend:+suspend} $changed
+        else failed=1; fi
+    fi
+    [ -n "$failed" ] || finish
+    ;;
+*) echo "usage: $0 before|after" >&2; exit 2 ;;
+esac
+exit 0

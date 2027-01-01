@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        12%{?dist}
+Release:        14%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -109,6 +109,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/dom0term.sh
 /usr/libexec/xcpng-riscv/rawfile-changed
 /usr/libexec/xcpng-riscv/mgmt-route-guard
+/usr/libexec/xcpng-riscv/storage-first-start
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -126,9 +127,13 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/lib/systemd/system/xcpng-riscv-firstboot.service
 /usr/lib/systemd/system/xcpng-riscv-https-cert.service
 /usr/lib/systemd/system/xcpng-riscv-keep-kernels.service
+/usr/lib/systemd/system/xcpng-riscv-smbios.service
 # A link in the package: presets don't enable a new unit on an update
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-keep-kernels.service
 /usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-https-cert.service
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-smbios.service
+/usr/lib/systemd/system/xcpng-riscv-storage-defaults.service
+/usr/lib/systemd/system/multi-user.target.wants/xcpng-riscv-storage-defaults.service
 /usr/lib/systemd/system/clock-stamp.service
 /usr/lib/systemd/system/clock-stamp.timer
 /usr/lib/systemd/system/clock-stamp-shutdown.service
@@ -153,6 +158,19 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Fri Jan 01 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-14
+- Save the SMBIOS tables that xen-efi-loader 1.0.0-10 puts in the device tree,
+  so that XAPI and xsconsole can show the BIOS and the system's name
+- New hosts: if the default storage couldn't be set in the first start, each
+  later start tries again until it has worked. An admin's own storage on
+  another disk that is also called Local storage is not forgotten
+
+* Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-13
+- A power cut during the first start could leave a new host without a default
+  storage, or with a local storage that never works. In most cases the next
+  start now finishes the job. This is for new hosts. On one that already has
+  no default storage, set it once by hand, and the one for suspended VMs too
+
 * Thu Dec 31 2026 Bruno Verachten <gounthar@gmail.com> - 1.0.0-12
 - New storage types file and ext: a running VM whose disks are on them can move
   to another host with its disks (experimental). rawfile stays as it is
