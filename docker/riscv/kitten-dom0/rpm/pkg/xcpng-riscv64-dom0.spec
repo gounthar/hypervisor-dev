@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        14%{?dist}
+Release:        15%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -22,6 +22,13 @@ Requires:       iproute util-linux e2fsprogs
 Requires:       xfsprogs
 # rawfile-changed
 Requires:       python3
+# xapi's remote logging
+Requires:       rsyslog
+# xe-backup-metadata: old backups of the pool's database
+Requires:       logrotate
+# %%post runs ntp-defaults: it edits chrony's file, with the servers that
+# xapi-core names
+Requires(post): chrony xapi-core sed grep
 %{?systemd_requires}
 
 %description
@@ -68,6 +75,11 @@ if [ $1 -eq 1 ]; then
     # chrony-wait can't succeed before xapi brings the management
     # interface up, and xapi waits for it: 120 s lost at every boot
     systemctl mask chrony-wait.service >/dev/null 2>&1 || :
+    /usr/libexec/xcpng-riscv/ntp-defaults || :
+else
+    # Up to release 14 each start switched SSH on. Now only the first one
+    # does, and this host has had it.
+    touch /var/lib/misc/xcpng-riscv-ssh || :
 fi
 
 %posttrans
@@ -110,6 +122,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/rawfile-changed
 /usr/libexec/xcpng-riscv/mgmt-route-guard
 /usr/libexec/xcpng-riscv/storage-first-start
+/usr/libexec/xcpng-riscv/ntp-defaults
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -119,6 +132,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %config(noreplace) /etc/xapi.conf.d/riscv.conf
 %config(noreplace) /etc/xenopsd.conf.d/riscv.conf
 %config(noreplace) /etc/multipath/conf.d/xcpng-riscv.conf
+%config(noreplace) /etc/rsyslog.d/xenserver.conf
 %dir /etc/xcp-networkd.conf.d
 %config(noreplace) /etc/xcp-networkd.conf.d/riscv.conf
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
@@ -158,6 +172,20 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Sat Jan 02 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-15
+- SSH stays off when it was switched off in the console menu or in Xen
+  Orchestra, or by the installer's answer file: until now each start switched
+  it on again
+- Emergency Network Reset: wait until xapi has finished it. The first-boot
+  service could fail, or replace the address that was asked for
+- New hosts: use XAPI's default time servers instead of AlmaLinux's, so that the
+  console menu no longer says that NTP is off
+- Sending the logs to another machine works. Nothing did it before: if a log
+  server was already set, set it again
+- New hosts get the "Removable storage" and "DVD drives" storages, as on x86.
+  The console menu can then save a bug report on a USB stick
+- Metadata backup: remove old copies of the pool's database
+
 * Fri Jan 01 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-14
 - Save the SMBIOS tables that xen-efi-loader 1.0.0-10 puts in the device tree,
   so that XAPI and xsconsole can show the BIOS and the system's name

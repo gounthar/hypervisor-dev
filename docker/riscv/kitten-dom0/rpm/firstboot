@@ -11,13 +11,35 @@ until pool=$(xe pool-list --minimal 2>/dev/null) && [ -n "$pool" ]; do
     [ $i -le 150 ] || { echo "xapi never answered" >&2; exit 1; }
     sleep 2
 done
+# "Emergency Network Reset" in the console menu: xapi carries it out at the
+# next start, while it already answers, and removes this file when the
+# management interface is set. Setting one up here in the meantime would fail,
+# or replace the address that was asked for.
+i=0
+while [ -e /var/tmp/network-reset ]; do
+    i=$((i + 1))
+    [ $i -le 150 ] || { echo "the network reset didn't finish, going on" >&2; break; }
+    sleep 2
+done
 name=$(xe pool-param-get uuid="$pool" param-name=name-label) || exit 1
 [ -n "$name" ] || xe pool-param-set uuid="$pool" name-label="XCP-ng on RISC-V" || exit 1
 host=$(xe host-list --minimal)
 xe pif-scan host-uuid="$host"
-# sshd through xapi, which records the state and re-applies it at every
-# start (sync_ssh_status): enabling the unit alone would not stick
-xe host-enable-ssh uuid="$host"
+# SSH is on by default. Only once: an admin who switches it off later must find
+# it off after a restart. Not when the installer's answer file chose a mode:
+# the installer has set that up already, and leaves this file. Not after an
+# upgrade from the installer either: this call would also end SSH's automatic
+# mode, and open the port again.
+mark=/var/lib/misc/xcpng-riscv-ssh
+if [ ! -e "$mark" ]; then
+    UPGRADE=false
+    # shellcheck source=/dev/null
+    [ ! -r /etc/firstboot.d/data/host.conf ] || . /etc/firstboot.d/data/host.conf
+    if [ "$UPGRADE" = true ] || [ -e /etc/xapi.conf.d/ssh-auto-mode.conf.extra ] ||
+        xe host-enable-ssh uuid="$host"; then
+        : >"$mark" && sync "$mark" "${mark%/*}"
+    fi
+fi
 # The XCP-ng way: a PIF made management, so networkd builds the bridge and
 # moves the address onto it. MGMT_IF if set, else eth0 if there is one
 # (QEMU, and the K3's onboard NIC by its .link), else the first physical

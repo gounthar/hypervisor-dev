@@ -9,7 +9,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/data" "$T/bin"
 echo "INSTALLATION_UUID='host1'" >"$T/inventory"
 # The script under test (or SCRIPT=), with its paths moved here
-sed -e "s#^data=.*#data=$T/data#; s#^mark=.*#mark=$T/mark#; s#/etc/xensource-inventory#$T/inventory#" \
+sed -e "s#^data=.*#data=$T/data#; s#^mark=.*#mark=$T/mark#; s#^xapi=.*#xapi=$T/xapi.conf#; s#^skip=.*#skip=$T/skip#; s#/etc/xensource-inventory#$T/inventory#" \
     -e "s#^export PATH=.*#export PATH=$T/bin:\$PATH#" "${SCRIPT:-$D/../rpm/storage-first-start}" >"$T/script"
 cat >"$T/bin/xe" <<'X'
 #!/bin/bash
@@ -157,6 +157,25 @@ WORKS="" run "no local storage wanted" before ""
 run "no local storage wanted" after ""
 RC=0 run "no local storage wanted, no word" "" ""
 conf "$disk"; RC=2 SAYS=usage run "no word" "" ""
+
+# The udev driver: storage-init is told to skip its storages without it. The last
+# file counts, and "after" doesn't touch the answer
+mkdir "$T/xapi.conf.d"
+udev() {
+    n=$((n + 1)); bash "$T/script" "${3:-before}" >/dev/null 2>&1
+    [ "$(cat "$T/skip" 2>/dev/null)" = "$2" ] || { echo "BAD  udev, $1: '$(cat "$T/skip" 2>/dev/null)'"; bad=$((bad + 1)); }
+}
+no=CC_PREPARATIONS=true
+rm -f "$T/skip"; udev "no configuration, after" "" after
+udev "no configuration" "$no"
+echo "sm-plugins = ext udev nfs" >"$T/xapi.conf"; udev "xapi.conf only" ""
+echo "sm-plugins=rawfile iso file ext" >"$T/xapi.conf.d/riscv.conf"; udev "edited file without it" "$no"
+echo "sm-plugins=rawfile udevil" >"$T/xapi.conf.d/riscv.conf"; udev "another word" "$no"
+cp "$D/../rpm/conf/xapi-riscv.conf" "$T/xapi.conf.d/riscv.conf"; udev "our file" ""
+echo "sm-plugins=rawfile iso file ext" >"$T/xapi.conf.d/riscv.conf"
+cp "$D/../rpm/conf/xapi-riscv.conf" "$T/xapi.conf.d/riscv.conf.rpmnew"; udev "edited file, and ours as .rpmnew" ""
+u=$D/../rpm/units/storage-init.service.d/riscv.conf; n=$((n + 1))
+grep -qx "EnvironmentFile=-$(sed -n 's/^skip=//p' "$D/../rpm/storage-first-start")" "$u" || { echo "BAD  the unit doesn't read the answer"; bad=$((bad + 1)); }
 
 # The unit: a failed "before" must stop storage-init, a failed "after" must not
 u=$D/../rpm/units/storage-init.service.d/riscv.conf; n=$((n + 1)); x=/usr/libexec/xcpng-riscv/storage-first-start
