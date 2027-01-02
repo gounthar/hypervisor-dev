@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        15%{?dist}
+Release:        16%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -133,6 +133,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %config(noreplace) /etc/xenopsd.conf.d/riscv.conf
 %config(noreplace) /etc/multipath/conf.d/xcpng-riscv.conf
 %config(noreplace) /etc/rsyslog.d/xenserver.conf
+/etc/systemd/system/syslog.target
 %dir /etc/xcp-networkd.conf.d
 %config(noreplace) /etc/xcp-networkd.conf.d/riscv.conf
 /usr/lib/systemd/system-preset/80-xcpng-riscv.preset
@@ -172,6 +173,11 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Sat Jan 02 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-16
+- Don't let other services wait for rsyslog, which waits for the network: with
+  package 15, systemd could leave out xcp-networkd, and a new host then had no
+  network and no storage
+
 * Sat Jan 02 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-15
 - SSH stays off when it was switched off in the console menu or in Xen
   Orchestra, or by the installer's answer file: until now each start switched

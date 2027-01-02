@@ -1,0 +1,8 @@
+# The syslog.target of xcp-ng-release-config pulls in rsyslog and waits for it.
+# AlmaLinux's rsyslog waits for the network, and xcp-networkd for this target:
+# a circle, from which systemd drops a random job, such as xcp-networkd. The
+# journal takes all messages from the start, so nothing has to wait for
+# rsyslog, which multi-user.target starts. A target waits for all that it
+# wants, so don't name rsyslog here.
+[Unit]
+Description=System Logging
