@@ -22,7 +22,8 @@ Requires:       iproute util-linux e2fsprogs
 Requires:       xfsprogs
 # rawfile-changed
 Requires:       python3
-# %%post edits chrony's configuration, with the servers that xapi-core names
+# %%post runs ntp-defaults: it edits chrony's file, with the servers that
+# xapi-core names
 Requires(post): chrony xapi-core sed grep
 %{?systemd_requires}
 
@@ -70,20 +71,11 @@ if [ $1 -eq 1 ]; then
     # chrony-wait can't succeed before xapi brings the management
     # interface up, and xapi waits for it: 120 s lost at every boot
     systemctl mask chrony-wait.service >/dev/null 2>&1 || :
-    # AlmaLinux names its time servers in a "pool" line. XAPI, the console
-    # menu and the installer only know "server" lines: they said that NTP is
-    # off, and the line stayed when other servers were chosen. Put XAPI's own
-    # default servers there instead.
-    ntp=$(sed -n 's/^factory-ntp-servers *= *//p' /etc/xapi.conf.d/*.conf 2>/dev/null | tail -n 1)
-    if [ -n "$ntp" ] && grep -qs '^pool 2\.almalinux\.pool\.ntp\.org iburst$' /etc/chrony.conf &&
-        ! grep -q '^server ' /etc/chrony.conf; then
-        sed -i '/^pool 2\.almalinux\.pool\.ntp\.org iburst$/d' /etc/chrony.conf
-        for s in $ntp; do echo "server $s iburst"; done >>/etc/chrony.conf
-    fi
+    /usr/libexec/xcpng-riscv/ntp-defaults || :
 else
     # Up to release 14 each start switched SSH on. Now only the first one
     # does, and this host has had it.
-    : >/var/lib/misc/xcpng-riscv-ssh || :
+    touch /var/lib/misc/xcpng-riscv-ssh || :
 fi
 
 %posttrans
@@ -126,6 +118,7 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /usr/libexec/xcpng-riscv/rawfile-changed
 /usr/libexec/xcpng-riscv/mgmt-route-guard
 /usr/libexec/xcpng-riscv/storage-first-start
+/usr/libexec/xcpng-riscv/ntp-defaults
 /usr/libexec/xenopsd-stub
 /usr/libexec/gen-xensource-inventory
 /usr/lib/xenopsd/vif-riscv
@@ -176,7 +169,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 %changelog
 * Sat Jan 02 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-15
 - SSH stays off when it was switched off in the console menu or in Xen
-  Orchestra: until now each start switched it on again
+  Orchestra, or by the installer's answer file: until now each start switched
+  it on again
 - Emergency Network Reset: wait until xapi has finished it. The first-boot
   service could fail, or replace the address that was asked for
 - New hosts: use XAPI's default time servers instead of AlmaLinux's, so that the

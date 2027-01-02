@@ -224,9 +224,11 @@ fi
 log "RISC-V configuration"
 # The settings files and helpers come with xcpng-riscv64-dom0 and
 # xcpng-riscv64-board-k3. Scriptlets are off here, so what their %post
-# does is done below: network.conf, the units, chrony-wait.
+# does is done below: network.conf, the time servers, the units, chrony-wait.
 # Linux bridges, not Open vSwitch (not built for riscv64)
 install -D -m 644 "$RD/conf/network.conf" "$R/etc/xensource/network.conf"
+# Packages older than release 15 don't have it
+[ ! -x "$R/usr/libexec/xcpng-riscv/ntp-defaults" ] || chroot "$R" /usr/libexec/xcpng-riscv/ntp-defaults
 # An old package once brought back a driver without vdi_clone
 for op in vdi_clone vdi_snapshot vdi_update; do
   grep -qE "^([a-z_]+ \| )*$op( \||\))" "$R/opt/xensource/sm/rawfileSR" || { echo "rawfileSR has no $op" >&2; exit 1; }

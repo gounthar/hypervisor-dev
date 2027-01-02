@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+# AlmaLinux names its time servers in a "pool" line. XAPI, the console menu and
+# the installer only know "server" lines: they said that NTP is off, and the
+# line stayed when other servers were chosen. Put XAPI's own default servers
+# there instead. Once, on a new host: run by the package's first installation,
+# and by build-rootfs-rpm.sh, which installs the packages without their scripts.
+# A file that somebody changed stays as it is.
+set -u
+conf=/etc/chrony.conf
+pool='^pool 2\.almalinux\.pool\.ntp\.org iburst$'
+servers=$(sed -n 's/^factory-ntp-servers *= *//p' /etc/xapi.conf.d/*.conf 2>/dev/null | tail -n 1)
+[ -n "$servers" ] && grep -qs "$pool" "$conf" || exit 0
+! grep -q '^server ' "$conf" || exit 0
+sed -i "/$pool/d" "$conf" || exit 1
+for s in $servers; do echo "server $s iburst"; done >>"$conf"

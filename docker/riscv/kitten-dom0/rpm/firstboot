@@ -25,16 +25,12 @@ name=$(xe pool-param-get uuid="$pool" param-name=name-label) || exit 1
 [ -n "$name" ] || xe pool-param-set uuid="$pool" name-label="XCP-ng on RISC-V" || exit 1
 host=$(xe host-list --minimal)
 xe pif-scan host-uuid="$host"
-# sshd through xapi, which records the state and re-applies it at every
-# start (sync_ssh_status): enabling the unit alone would not stick. Only
-# once: an admin who switches SSH off later must find it off after a
-# restart. An upgrade from the installer keeps what the host had.
+# SSH is on by default. Only once: an admin who switches it off later must find
+# it off after a restart. Not when the installer's answer file chose a mode:
+# the installer has set that up already, and leaves this file.
 mark=/var/lib/misc/xcpng-riscv-ssh
 if [ ! -e "$mark" ]; then
-    UPGRADE=false
-    # shellcheck source=/dev/null
-    [ ! -r /etc/firstboot.d/data/host.conf ] || . /etc/firstboot.d/data/host.conf
-    if [ "$UPGRADE" = true ] || xe host-enable-ssh uuid="$host"; then
+    if [ -e /etc/xapi.conf.d/ssh-auto-mode.conf.extra ] || xe host-enable-ssh uuid="$host"; then
         : >"$mark" && sync "$mark" "${mark%/*}"
     fi
 fi
