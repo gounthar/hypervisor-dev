@@ -180,7 +180,8 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
   service could fail, or replace the address that was asked for
 - New hosts: use XAPI's default time servers instead of AlmaLinux's, so that the
   console menu no longer says that NTP is off
-- Sending the logs to another machine works. Nothing did it before
+- Sending the logs to another machine works. Nothing did it before: if a log
+  server was already set, set it again
 - New hosts get the "Removable storage" and "DVD drives" storages, as on x86.
   The console menu can then save a bug report on a USB stick
 - Metadata backup: remove old copies of the pool's database

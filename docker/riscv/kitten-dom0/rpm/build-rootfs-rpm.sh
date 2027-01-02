@@ -262,6 +262,8 @@ mapfile -t units < <(xargs rpm --root "$R" -ql </tmp/noscripts |
   while read -r u; do [ "$(readlink "$R$u")" = /dev/null ] || echo "${u##*/}"; done | sort -u)
 [ ${#units[@]} -gt 0 ] || { echo "no units in the toolstack packages" >&2; exit 1; }
 chroot "$R" systemctl preset --preset-mode=enable-only "${units[@]}"
+# For a log server. Packages older than release 15 don't bring it
+[ ! -e "$R/usr/lib/systemd/system/rsyslog.service" ] || chroot "$R" systemctl enable rsyslog.service
 # sm's install script enables this one by hand, no preset names it
 [ ! -e "$R/usr/lib/systemd/system/sr_health_check.timer" ] ||
   chroot "$R" systemctl enable sr_health_check.timer
