@@ -172,6 +172,8 @@ echo "sm-plugins = ext udev nfs" >"$T/xapi.conf"; udev "xapi.conf only" ""
 echo "sm-plugins=rawfile iso file ext" >"$T/xapi.conf.d/riscv.conf"; udev "edited file without it" "$no"
 echo "sm-plugins=rawfile udevil" >"$T/xapi.conf.d/riscv.conf"; udev "another word" "$no"
 cp "$D/../rpm/conf/xapi-riscv.conf" "$T/xapi.conf.d/riscv.conf"; udev "our file" ""
+echo "sm-plugins=rawfile iso file ext" >"$T/xapi.conf.d/riscv.conf"
+cp "$D/../rpm/conf/xapi-riscv.conf" "$T/xapi.conf.d/riscv.conf.rpmnew"; udev "edited file, and ours as .rpmnew" ""
 u=$D/../rpm/units/storage-init.service.d/riscv.conf; n=$((n + 1))
 grep -qx "EnvironmentFile=-$(sed -n 's/^skip=//p' "$D/../rpm/storage-first-start")" "$u" || { echo "BAD  the unit doesn't read the answer"; bad=$((bad + 1)); }
 

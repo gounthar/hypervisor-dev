@@ -30,9 +30,10 @@ finish() {
 # storage-init also makes two storages with the udev driver. It waits 5 minutes
 # for a driver that xapi doesn't have, and then fails at every start. Our
 # configuration names udev since release 15, but an edited file may not:
-# storage-init's own switch to skip them, read by its unit.
+# storage-init's own switch to skip them, read by its unit. Like xapi, look at
+# every file in the folder by name, whatever its ending, so .rpmnew too.
 if [ "${1:-}" = before ]; then
-    plugins=$(cat "$xapi" "$xapi".d/*.conf 2>/dev/null | sed -n 's/^ *sm-plugins *= *//p' | tail -n 1)
+    plugins=$(LC_ALL=C; cat "$xapi" "$xapi".d/* 2>/dev/null | sed -n 's/^ *sm-plugins *= *//p' | tail -n 1)
     case " $plugins " in
     *" udev "*) rm -f "$skip" ;;
     *) echo CC_PREPARATIONS=true >"$skip" ;;
