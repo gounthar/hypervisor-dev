@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 Name:           xcpng-riscv64-dom0
 Version:        1.0.0
-Release:        14%{?dist}
+Release:        15%{?dist}
 Summary:        RISC-V helpers and settings for an XCP-ng dom0
 License:        GPL-2.0-only
 ExclusiveArch:  riscv64
@@ -22,6 +22,8 @@ Requires:       iproute util-linux e2fsprogs
 Requires:       xfsprogs
 # rawfile-changed
 Requires:       python3
+# %%post edits chrony's configuration, with the servers that xapi-core names
+Requires(post): chrony xapi-core sed grep
 %{?systemd_requires}
 
 %description
@@ -68,6 +70,20 @@ if [ $1 -eq 1 ]; then
     # chrony-wait can't succeed before xapi brings the management
     # interface up, and xapi waits for it: 120 s lost at every boot
     systemctl mask chrony-wait.service >/dev/null 2>&1 || :
+    # AlmaLinux names its time servers in a "pool" line. XAPI, the console
+    # menu and the installer only know "server" lines: they said that NTP is
+    # off, and the line stayed when other servers were chosen. Put XAPI's own
+    # default servers there instead.
+    ntp=$(sed -n 's/^factory-ntp-servers *= *//p' /etc/xapi.conf.d/*.conf 2>/dev/null | tail -n 1)
+    if [ -n "$ntp" ] && grep -qs '^pool 2\.almalinux\.pool\.ntp\.org iburst$' /etc/chrony.conf &&
+        ! grep -q '^server ' /etc/chrony.conf; then
+        sed -i '/^pool 2\.almalinux\.pool\.ntp\.org iburst$/d' /etc/chrony.conf
+        for s in $ntp; do echo "server $s iburst"; done >>/etc/chrony.conf
+    fi
+else
+    # Up to release 14 each start switched SSH on. Now only the first one
+    # does, and this host has had it.
+    : >/var/lib/misc/xcpng-riscv-ssh || :
 fi
 
 %posttrans
@@ -158,6 +174,14 @@ if [ $1 -eq 0 ]; then systemctl unmask chrony-wait.service >/dev/null 2>&1 || :;
 /etc/systemd/network/10-xcpng-v100-eth1.link
 
 %changelog
+* Sat Jan 02 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-15
+- SSH stays off when it was switched off in the console menu or in Xen
+  Orchestra: until now each start switched it on again
+- Emergency Network Reset: wait until xapi has finished it. The first-boot
+  service could fail, or replace the address that was asked for
+- New hosts: use XAPI's default time servers instead of AlmaLinux's, so that the
+  console menu no longer says that NTP is off
+
 * Fri Jan 01 2027 Bruno Verachten <gounthar@gmail.com> - 1.0.0-14
 - Save the SMBIOS tables that xen-efi-loader 1.0.0-10 puts in the device tree,
   so that XAPI and xsconsole can show the BIOS and the system's name
