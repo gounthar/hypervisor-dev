@@ -11,6 +11,16 @@ until pool=$(xe pool-list --minimal 2>/dev/null) && [ -n "$pool" ]; do
     [ $i -le 150 ] || { echo "xapi never answered" >&2; exit 1; }
     sleep 2
 done
+# "Emergency Network Reset" in the console menu: xapi carries it out at the
+# next start, while it already answers, and removes this file when the
+# management interface is set. Setting one up here in the meantime would fail,
+# or replace the address that was asked for.
+i=0
+while [ -e /var/tmp/network-reset ]; do
+    i=$((i + 1))
+    [ $i -le 150 ] || { echo "the network reset didn't finish, going on" >&2; break; }
+    sleep 2
+done
 name=$(xe pool-param-get uuid="$pool" param-name=name-label) || exit 1
 [ -n "$name" ] || xe pool-param-set uuid="$pool" name-label="XCP-ng on RISC-V" || exit 1
 host=$(xe host-list --minimal)
