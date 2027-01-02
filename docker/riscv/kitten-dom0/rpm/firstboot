@@ -16,8 +16,18 @@ name=$(xe pool-param-get uuid="$pool" param-name=name-label) || exit 1
 host=$(xe host-list --minimal)
 xe pif-scan host-uuid="$host"
 # sshd through xapi, which records the state and re-applies it at every
-# start (sync_ssh_status): enabling the unit alone would not stick
-xe host-enable-ssh uuid="$host"
+# start (sync_ssh_status): enabling the unit alone would not stick. Only
+# once: an admin who switches SSH off later must find it off after a
+# restart. An upgrade from the installer keeps what the host had.
+mark=/var/lib/misc/xcpng-riscv-ssh
+if [ ! -e "$mark" ]; then
+    UPGRADE=false
+    # shellcheck source=/dev/null
+    [ ! -r /etc/firstboot.d/data/host.conf ] || . /etc/firstboot.d/data/host.conf
+    if [ "$UPGRADE" = true ] || xe host-enable-ssh uuid="$host"; then
+        : >"$mark" && sync "$mark" "${mark%/*}"
+    fi
+fi
 # The XCP-ng way: a PIF made management, so networkd builds the bridge and
 # moves the address onto it. MGMT_IF if set, else eth0 if there is one
 # (QEMU, and the K3's onboard NIC by its .link), else the first physical
