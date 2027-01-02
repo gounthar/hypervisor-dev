@@ -27,10 +27,16 @@ host=$(xe host-list --minimal)
 xe pif-scan host-uuid="$host"
 # SSH is on by default. Only once: an admin who switches it off later must find
 # it off after a restart. Not when the installer's answer file chose a mode:
-# the installer has set that up already, and leaves this file.
+# the installer has set that up already, and leaves this file. Not after an
+# upgrade from the installer either: this call would also end SSH's automatic
+# mode, and open the port again.
 mark=/var/lib/misc/xcpng-riscv-ssh
 if [ ! -e "$mark" ]; then
-    if [ -e /etc/xapi.conf.d/ssh-auto-mode.conf.extra ] || xe host-enable-ssh uuid="$host"; then
+    UPGRADE=false
+    # shellcheck source=/dev/null
+    [ ! -r /etc/firstboot.d/data/host.conf ] || . /etc/firstboot.d/data/host.conf
+    if [ "$UPGRADE" = true ] || [ -e /etc/xapi.conf.d/ssh-auto-mode.conf.extra ] ||
+        xe host-enable-ssh uuid="$host"; then
         : >"$mark" && sync "$mark" "${mark%/*}"
     fi
 fi
